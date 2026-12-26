@@ -23,10 +23,12 @@
         const result = await feed.provider.poll();
         // Paused while it was on its way: ask for it again when lightning is resumed.
         if (!running) { feed.provider.restart(); return; }
+        if (feed.failures) globalThis.StormtraceDiagnostics?.count("reconnects");
         feed.failures = 0;
         onLightning({ provider: feed.provider, records: result.records, since: result.since, complete: result.complete, first: !feed.loaded, health: result.health });
         feed.loaded = true;
       } catch {
+        globalThis.StormtraceDiagnostics?.count("networkFailures");
         feed.failures += 1;
       } finally {
         feed.busy = false;

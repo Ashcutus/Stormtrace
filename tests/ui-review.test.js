@@ -34,8 +34,8 @@ test('late search completion cannot overwrite newer results and out-of-range coo
  assert.match(a.els.searchResults.innerHTML,/Second result/);assert.doesNotMatch(a.els.searchResults.innerHTML,/First result/);
  await a.runSearch('100,200');assert.equal(pending.length,2);assert.match(a.elements.get('#searchStatus').textContent,/out of range/);
 });
-test('malformed feed messages show degraded health and save failure remains persistent until successful retry',()=>{
- let broken=true;const a=loadApp({storage:{getItem:()=>null,setItem(){if(broken)throw new Error('quota');}}});a.state.communityLightning=true;a.connectFeed();a.sockets[0].onopen();a.sockets[0].onmessage({data:'invalid JSON'});assert.equal(a.els.statusLabel.textContent,'Degraded');
+test('save failure remains persistent until successful retry',()=>{
+ let broken=true;const a=loadApp({storage:{getItem:()=>null,setItem(){if(broken)throw new Error('quota');}}});
  assert.equal(a.saveSettings(),false);assert.equal(a.elements.get('#settingsSaveStatus').hidden,false);broken=false;assert.equal(a.saveSettings(),true);assert.equal(a.elements.get('#settingsSaveStatus').hidden,true);
 });
 test('render coverage discloses capped points and hidden layers while preserving record counts',()=>{

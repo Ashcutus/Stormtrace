@@ -32,8 +32,6 @@ REPOSITORY_URL = "https://github.com/Ashcutus/Stormtrace"
 
 
 API_KEY = local_api_key(ROOT)
-# The volunteer lightning network, for its participants and people it has allowed.
-COMMUNITY_LIGHTNING = local_setting(ROOT, "STORMTRACE_COMMUNITY_LIGHTNING") == "1"
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HISTORY_PROVIDER = LightningHistoryProvider(API_KEY)
 WARNINGS_PROVIDER = MetOfficeWarningsProvider(local_setting(ROOT, "METOFFICE_WARNINGS_API_KEY"))
@@ -120,7 +118,6 @@ class Handler(SimpleHTTPRequestHandler):
                 "root": str(ROOT),
                 "pid": os.getpid(),
                 "historyProvider": bool(API_KEY),
-                "communityLightning": COMMUNITY_LIGHTNING,
                 "alert": current_bar_alert(int(time.time() * 1000)),
             })
         if parsed.path == "/api/update":
@@ -199,7 +196,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
                 "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tiles.openfreemap.org",
-                "connect-src 'self' " + ("wss://live2.lightningmaps.org " if COMMUNITY_LIGHTNING else "") + "https://noaa-goes18.s3.amazonaws.com https://noaa-goes19.s3.amazonaws.com https://view.eumetsat.int https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
+                "connect-src 'self' https://noaa-goes18.s3.amazonaws.com https://noaa-goes19.s3.amazonaws.com https://view.eumetsat.int https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
                 "font-src 'self'",
                 "worker-src 'self' blob:",
             ]))

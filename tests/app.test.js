@@ -5,7 +5,8 @@ import vm from "node:vm";
 import { historyDatabase, loadApp } from "./helpers/app-harness.js";
 
 const ids = (strikes) => Array.from(strikes, (strike) => strike.id);
-const strike = (id, time, lon = 0) => ({ id: String(id), time, lat: 0, lon });
+const origin = { provider: "lightning-history", sourceAuthority: "test", transformations: [] };
+const strike = (id, time, lon = 0) => ({ id: String(id), time, lat: 0, lon, provenance: origin });
 
 test("late packets keep ordering and avoid traversing or copying the archive prefix", () => {
   const app = loadApp();
@@ -90,13 +91,14 @@ test("normal history uses a bulk read and excludes expired records", async () =>
 
 test("live reception starts before cached and provider history finish and preserves early arrivals", async () => {
   const open = {};
-  let providerStarted;
+  let providerStarted, live = 0;
   const providerRequested = new Promise((resolve) => { providerStarted = resolve; });
   let completeProvider;
   const providerResponse = new Promise((resolve) => { completeProvider = resolve; });
   const app = loadApp({
     indexedDB: { open: () => open },
     fetch(url) {
+      if (/amazonaws|eumetsat/.test(url)) { live += 1; return new Promise(() => {}); }
       assert.equal(url, "/api/history?since_minutes=1440");
       providerStarted();
       return providerResponse;
@@ -106,16 +108,13 @@ test("live reception starts before cached and provider history finish and preser
     strike("shared", app.now() - 2000), strike("cached", app.now() - 3000),
   ], { paused: true });
   open.result = history.db;
-  app.state.communityLightning = true;
   const starting = app.startReceiver();
-  assert.equal(app.sockets.length, 0, "storage opens before receiving live data");
+  assert.equal(live, 0, "storage opens before receiving live data");
   open.onsuccess();
   await new Promise(setImmediate);
-  assert.equal(app.sockets.length, 1, "cached history has not finished yet");
+  assert.ok(live > 0, "cached history has not finished yet");
   assert.equal(app.state.strikes.size, 0);
-  app.sockets[0].onmessage({ data: JSON.stringify({ strokes: [
-    strike("live", app.now()), strike("shared", app.now() - 1),
-  ] }) });
+  app.ingestStrikes([strike("live", app.now()), strike("shared", app.now() - 1)], true);
   assert.equal(app.state.pendingWrites.size, 2, "early live strikes are queued for storage");
   history.resume();
   await providerRequested;
@@ -134,14 +133,14 @@ test("live reception starts before cached and provider history finish and preser
 test("storage failure permits live reception and startup respects a pending pause", async () => {
   for (const paused of [false, true]) {
     const open = {};
-    const app = loadApp({ indexedDB: { open: () => open } });
-    app.state.communityLightning = true;
+    let live = 0;
+    const app = loadApp({ indexedDB: { open: () => open }, fetch: async (url) => { if (/amazonaws|eumetsat/.test(url)) live += 1; return { ok: false }; } });
     const starting = app.startReceiver();
     app.state.monitoringPaused = paused;
     open.onerror();
     await starting;
     assert.equal(app.state.db, null);
-    assert.equal(app.sockets.length, paused ? 0 : 1);
+    assert.equal(live > 0, !paused);
   }
 });
 
@@ -156,7 +155,6 @@ test("demo startup skips real storage, provider history and the live socket", as
   await app.startReceiver();
   assert.equal(databaseOpens, 0);
   assert.equal(requests, 0);
-  assert.equal(app.sockets.length, 0);
   assert.equal(app.state.strikes.size, 760);
   assert.ok([...app.state.strikes.keys()].every((id) => id.startsWith("demo:")));
   assert.equal(app.state.pendingWrites.size, 0);

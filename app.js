@@ -5,6 +5,7 @@
   const HISTORY_HOURS = 24;
   const MAX_STORED_STRIKES = 90000;
   const MAX_RENDERED_STRIKES = 6000;
+  const RETIRED_SOURCE = "lightningmaps";
   // Recent storm cells keep their detail for this long, then join the hourly ones. The "last hour" figures need it all.
   const CELL_DETAIL_MS = 75 * 60 * 1000;
   const ALERT_MAX_AGE_MS = 2 * 60 * 1000;
@@ -18,7 +19,6 @@
   const MAX_ACTIVE_FLASHES = 48;
   const core = globalThis.StormtraceCore;
   const platform = globalThis.StormtracePlatform;
-  const communityProvider = globalThis.StormtraceProviders.live;
   const providerRegistry = new core.ProviderRegistry();
   const satelliteProviders = [
     new core.GoesLightningProvider({ id: "goes19", log: globalThis.StormtraceProviders.log }),
@@ -150,14 +150,8 @@
     writeTimer: null,
     databaseMaintenanceTimer: null,
     themeRefreshing: false,
-    // The volunteer network is off unless this computer's owner is allowed to use it and says so in .env.
-    communityLightning: false,
     openCells: new Map(),
     flashCounts: [],
-    socket: null,
-    socketRetry: null,
-    retryCount: 0,
-    connectedAt: 0,
     selectedWindow: persisted.window || "live",
     radiusMiles: persisted.radiusMiles || 20,
     notificationsEnabled: Boolean(persisted.notificationsEnabled),
@@ -263,7 +257,6 @@
         els.appVersion.textContent = `v${payload.version}`;
         if (!els.updatePanel?.dataset?.state) els.updateStatus.textContent = `Installed v${payload.version}`;
       }
-      state.communityLightning = payload.communityLightning === true;
     } catch { /* the connection status already reports local server failures */ }
   }
 
@@ -1002,68 +995,16 @@
   }
 
   function describeLightningSource() {
-    const community = communityProvider.source;
-    $("#sourceAuthority").textContent = state.communityLightning ? community.authority : "NOAA and EUMETSAT satellites";
-    $("#sourceTerms").textContent = state.communityLightning ? "Volunteer network, for people it has allowed. Lightning alerts are off with this source." : `Contains NOAA GOES-R data and modified EUMETSAT Meteosat data ${new Date().getUTCFullYear()}. Not a safety warning.`;
-    $("#sourceTermsDetail").textContent = state.communityLightning ? community.licence.notes : "Satellites see lightning from above, inside clouds as well as to the ground, to within about 10 km. The Americas arrive in under a minute. Europe, Africa and the Middle East arrive in five-minute steps, about 5 to 15 minutes later. Most of Asia, Australia and the western Pacific have no free source.";
+    $("#sourceAuthority").textContent = "NOAA and EUMETSAT satellites";
+    $("#sourceTerms").textContent = `Contains NOAA GOES-R data and modified EUMETSAT Meteosat data ${new Date().getUTCFullYear()}. Not a safety warning.`;
+    $("#sourceTermsDetail").textContent = "Satellites see lightning from above, inside clouds as well as to the ground, to within about 10 km. The Americas arrive in under a minute. Europe, Africa and the Middle East arrive in five-minute steps, about 5 to 15 minutes later. Most of Asia, Australia and the western Pacific have no free source.";
   }
 
   function connectFeed() {
     if (state.monitoringPaused) return;
-    if (state.communityLightning) connectCommunityFeed();
-    else { setStatus("connecting", "Connecting", "Loading recent lightning…"); lightningFeed.start(); }
-  }
-
-  function connectCommunityFeed() {
-    if (state.monitoringPaused) return;
-    clearTimeout(state.socketRetry);
-    if (state.socket) {
-      state.socket.onclose = null;
-      state.socket.close();
-    }
-
-    setStatus("connecting", "Connecting", state.retryCount ? `Retry ${state.retryCount}…` : "Opening lightning stream…");
+    setStatus("connecting", "Connecting", "Loading recent lightning…");
     globalThis.StormtraceDiagnostics?.count("connections");
-    communityProvider.attempted();
-    const socket = new WebSocket(communityProvider.url);
-    state.socket = socket;
-
-    socket.onopen = () => {
-      state.connectedAt = Date.now();
-      state.retryCount = 0;
-      socket.send(JSON.stringify(communityProvider.subscription()));
-      setStatus("live", "Live", "Lightning receiver connected");
-      toast("Lightning receiver ready", "Listening for worldwide strikes.");
-    };
-
-    socket.onmessage = (event) => {
-      try {
-        const result = communityProvider.message(event.data);
-        globalThis.StormtraceDiagnostics?.count("received", result.records.length);
-        globalThis.StormtraceDiagnostics?.lightning();
-        state.providerHealth[communityProvider.id] = result.health;
-        if (result.records.length) { ingestStrikes(result.records,true);setStatus(result.health.lastError?"error":"live",result.health.lastError?"Degraded":"Live",result.health.lastError?"Some lightning records were rejected":"Lightning receiver connected"); }
-        else if (result.health.lastError) setStatus("error","Degraded","Some lightning data could not be read");
-        else if (result.receiver) setStatus("live", "Live", `${result.receiver.viewers.toLocaleString()} viewers · receiver ${result.receiver.name}`);
-      } catch (error) {
-        state.providerHealth[communityProvider.id] = { ...communityProvider.health, freshness: core.freshness(communityProvider.health) };
-        globalThis.StormtraceDiagnostics?.count("errors");
-        setStatus("error","Degraded","Lightning data could not be read · reconnect if this persists");
-        console.warn("Ignored an unreadable feed message", error);
-      }
-    };
-
-    socket.onerror = () => { globalThis.StormtraceDiagnostics?.count("networkFailures"); communityProvider.failed(); state.providerHealth[communityProvider.id] = { ...communityProvider.health, freshness: core.freshness(communityProvider.health) }; setStatus("error", "Degraded", "Lightning receiver interrupted"); };
-    socket.onclose = () => {
-      if (state.socket !== socket || state.monitoringPaused) return;
-      if (!communityProvider.health.lastError) communityProvider.failed("unavailable");
-      state.providerHealth[communityProvider.id] = { ...communityProvider.health, freshness: core.freshness(communityProvider.health) };
-      globalThis.StormtraceDiagnostics?.count("reconnects");
-      state.retryCount += 1;
-      const delay = Math.min(30000, 1200 * 2 ** Math.min(5, state.retryCount));
-      setStatus("error", "Reconnecting", `Next attempt in ${Math.ceil(delay / 1000)}s`);
-      state.socketRetry = setTimeout(connectCommunityFeed, delay);
-    };
+    lightningFeed.start();
   }
 
   function reconnectFeed() {
@@ -1077,7 +1018,6 @@
       toast("Demo reset", "Generated a fresh deterministic activity field.");
       return;
     }
-    state.retryCount = 0;
     connectFeed();
   }
 
@@ -1088,27 +1028,19 @@
 
   function pauseMonitoring() {
     state.monitoringPaused = true;
-    clearTimeout(state.socketRetry);
-    state.socketRetry = null;
-    if (state.socket) {
-      state.socket.onclose = null;
-      state.socket.close();
-      state.socket = null;
-    }
     lightningFeed.stop();
     stopDemo();
     setStatus("paused", "Paused", "Lightning stopped · other views remain available");
     updateMonitoringButton();
-    toast("Lightning paused", "Stormtrace is no longer listening for new strikes.");
+    toast("Lightning paused", "No new lightning is downloaded until you resume.");
   }
 
   function resumeMonitoring() {
     state.monitoringPaused = false;
-    state.retryCount = 0;
     updateMonitoringButton();
     if (isDemo) resumeDemo();
     else connectFeed();
-    toast("Lightning resumed", "Stormtrace is listening for new strikes again.");
+    toast("Lightning resumed", "Stormtrace is watching for lightning again.");
   }
 
   function updateMonitoringButton() {
@@ -1534,7 +1466,7 @@
       ${distance}
       <div class="strike-detail"><span>Source</span><strong>${escapeHtml(strike.provenance?.sourceAuthority || 'Original source metadata unavailable')}</strong></div>
       <p class="flood-map-note">Detection location and uncertainty are source estimates; this is not an official safety warning.</p>
-      <a class="flood-map-link" href="${escapeHtml(strike.provenance?.sourceUrl || source?.homepage || communityProvider.source.homepage)}" target="_blank" rel="noopener noreferrer">About this source ↗</a>
+      <a class="flood-map-link" href="${escapeHtml(strike.provenance?.sourceUrl || source?.homepage || core.getSource("goes-glm").homepage)}" target="_blank" rel="noopener noreferrer">About this source ↗</a>
       <button type="button" data-close-popup class="mini-button">Close</button>
     </div>`;
   }
@@ -1825,7 +1757,6 @@
 
   /** Whether lightning near the saved location can raise an alert at all. */
   function lightningIsWatchedHere() {
-    if (state.communityLightning) return false;
     return !state.userLocation || homeSatellites().size > 0;
   }
 
@@ -1833,7 +1764,7 @@
     if (!state.userLocation) return;
     els.locationState.innerHTML = `
       <span class="target-icon">⌾</span>
-      <div><strong>${formatCoordinates(state.userLocation.lat, state.userLocation.lon)}</strong><span>${state.userLocation.source === "manual" ? "Chosen manually" : `Automatic · uncertainty ±${formatMiles(state.userLocation.accuracy / 1609.344)}`} · ${state.radiusMiles}-mile alert radius${lightningIsWatchedHere() || isDemo ? "" : state.communityLightning ? " · no lightning alerts with this source" : " · no free lightning satellite watches this place"}</span></div>`;
+      <div><strong>${formatCoordinates(state.userLocation.lat, state.userLocation.lon)}</strong><span>${state.userLocation.source === "manual" ? "Chosen manually" : `Automatic · uncertainty ±${formatMiles(state.userLocation.accuracy / 1609.344)}`} · ${state.radiusMiles}-mile alert radius${lightningIsWatchedHere() || isDemo ? "" : " · no free lightning satellite watches this place"}</span></div>`;
     els.enableLocationButton.disabled = false;
   }
 
@@ -1923,8 +1854,8 @@
       const distance = strikeDistance(strike);
       if (distance <= state.radiusMiles) {
         nearbyCount += strike.flashes || 1;
-        // The volunteer network does not allow warnings from its data. Meteosat's lightning is older when it arrives.
-        const seen = strike.provenance?.provider === communityProvider.id ? 0 : (strike.latest ?? strike.time) + (SATELLITE_DELAY[strike.satellite] ?? 0);
+        // Meteosat's lightning is older when it arrives.
+        const seen = (strike.latest ?? strike.time) + (SATELLITE_DELAY[strike.satellite] ?? 0);
         if (seen > state.lastNearbyStrikeAt) state.lastNearbyStrikeAt = seen;
       }
       if (distance < closestDistance) closestDistance = distance;
@@ -1993,7 +1924,6 @@
 
   function checkProximityAlert(strike) {
     if (!state.notificationsEnabled || !state.userLocation || platform.notificationAdapter.permission() !== "granted") return;
-    if (strike.provenance?.provider === communityProvider.id) return;
     const age=Date.now()-(strike.latest ?? strike.time);
     if (!Number.isFinite(strike.time) || age < -ALERT_CLOCK_SKEW_MS || age > alertMaxAge(strike.satellite) || !Number.isFinite(strike.provenance?.observedAt) || strike.provenance.transformations?.includes('time-inferred-from-fetch')) return;
     if (Date.now() - state.lastAlertAt < ALERT_COOLDOWN_MS) return;
@@ -2163,7 +2093,12 @@
 
   async function loadHistory() {
     if (!state.db) return;
-    const records = await platform.strikeStorage.load(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
+    const saved = await platform.strikeStorage.load(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
+    // Lightning that versions before 2.0 saved came from a network whose data may not be used this way.
+    const retired = saved.filter((record) => !record.satellite && !String(record.id).startsWith("provider:") && record.provenance?.provider !== "lightning-history");
+    const gone = new Set(retired);
+    if (retired.length) platform.strikeStorage.replace(state.db, retired.map((record) => record.id), []);
+    const records = retired.length ? saved.filter((record) => !gone.has(record)) : saved;
     state.loadedHistoryCount = records.length;
     // Thousands of cells come from the same file; they share one copy of its details, as they did when they arrived.
     const origins = new Map();
@@ -2206,7 +2141,8 @@
     if (!state.db) return;
     try { platform.strikeStorage.prune(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES); }
     catch { /* profile may be closing */ }
-    for (const provider of ["lightningmaps", "lightning-history"]) state.revisionHistory?.retain({ before: Date.now() - HISTORY_HOURS * 60 * 60 * 1000, keepLatest: false, provider, maxEvents: MAX_STORED_STRIKES }).catch(reportStorageError);
+    const expired = { "lightning-history": Date.now() - HISTORY_HOURS * 60 * 60 * 1000, [RETIRED_SOURCE]: Date.now() };
+    for (const [provider, before] of Object.entries(expired)) state.revisionHistory?.retain({ before, keepLatest: false, provider, maxEvents: MAX_STORED_STRIKES }).catch(reportStorageError);
   }
 
   function reportStorageError() { console.warn("Stormtrace revision storage unavailable"); }
@@ -2232,7 +2168,11 @@
       if (payload.health) state.providerHealth["lightning-history"] = payload.health;
       if (!response.ok) return;
       if (payload.configured && Array.isArray(payload.flashes)) {
-        ingestStrikes(core.normalizeBackfillResponse(payload), false, true);
+        // Satellites already hold the time since they were first read here; the key fills in what came before, and the places
+        // they do not see.
+        const since = new Map();
+        for (const strike of state.strikes.values()) if (strike.satellite) since.set(strike.satellite, Math.min(strike.time, since.get(strike.satellite) ?? Infinity));
+        ingestStrikes(core.normalizeBackfillResponse(payload).filter((strike) => !(strike.time >= since.get(core.lightningSatellite(strike.lat, strike.lon)?.id))), false, true);
         els.historyState.textContent = `${payload.flashes.length.toLocaleString()} points from your history provider`;
       }
     } catch { state.providerHealth["lightning-history"] = { lastError: { code: "network" }, freshness: "provider_error" }; }

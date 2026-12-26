@@ -121,7 +121,7 @@ test('radar HTTP routes serve normalized frames and PNG resources and sanitize f
   const error=await request(port,'/api/radar/frame?key=arbitrary');assert.equal(error.status,502);assert.doesNotMatch(error.body,/private details/);
 });
 
-test("both servers answer only to this computer's own names, and leave the volunteer network out", async (context) => {
+test("both servers answer only to this computer's own names, and allow the same outside addresses", async (context) => {
   const server = createStormtraceServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   context.after(() => new Promise((resolve) => server.close(resolve)));
@@ -130,8 +130,7 @@ test("both servers answer only to this computer's own names, and leave the volun
   for (const host of hosts) node.push((await request(port, "/api/health", { host })).status);
   assert.deepEqual(node, [200, 200, 200, 403, 403]);
   const home = await request(port, "/"), policy = home.headers["content-security-policy"];
-  assert.match(policy, /https:\/\/noaa-goes19\.s3\.amazonaws\.com/); assert.match(policy, /https:\/\/view\.eumetsat\.int/); assert.doesNotMatch(policy, /lightningmaps/);
-  assert.equal(JSON.parse((await request(port, "/api/health")).body).communityLightning, false);
+  assert.match(policy, /https:\/\/noaa-goes19\.s3\.amazonaws\.com/); assert.match(policy, /https:\/\/view\.eumetsat\.int/); assert.doesNotMatch(policy, /wss:/);
 
   const python = JSON.parse(execFileSync("python3", ["-c", `
 import http.client, json, sys, threading
@@ -147,8 +146,8 @@ def ask(path, host, method="GET"):
     response = connection.getresponse(); body = response.read()
     return response.status, response.getheader("Content-Security-Policy"), body.decode()
 hosts = [f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}", f"evil.example:{port}", "127.0.0.1.evil.example"]
-print(json.dumps({"get": [ask("/api/health", host)[0] for host in hosts], "head": ask("/", "evil.example", "HEAD")[0], "post": ask("/api/bar-status", "evil.example", "POST")[0], "policy": ask("/", hosts[0])[1], "community": json.loads(ask("/api/health", hosts[0])[2])["communityLightning"]}))
+print(json.dumps({"get": [ask("/api/health", host)[0] for host in hosts], "head": ask("/", "evil.example", "HEAD")[0], "post": ask("/api/bar-status", "evil.example", "POST")[0], "policy": ask("/", hosts[0])[1]}))
 `], { encoding: "utf8" }));
-  assert.deepEqual(python.get, node); assert.equal(python.head, 403); assert.equal(python.post, 403); assert.equal(python.community, false);
+  assert.deepEqual(python.get, node); assert.equal(python.head, 403); assert.equal(python.post, 403);
   assert.equal(python.policy, policy);
 });

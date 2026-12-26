@@ -208,7 +208,7 @@ Positions are accurate to about 10 km. Watching the Americas downloads up to abo
 
 Contains NOAA GOES-R data, and modified EUMETSAT Meteosat data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Neither organisation endorses Stormtrace.
 
-Earlier versions used the volunteer [Blitzortung](https://www.blitzortung.org/en/contact.php) network. Its raw data is only for participants and people it has explicitly allowed, and may not be used for warnings, so it's now off. If that includes you, set `STORMTRACE_COMMUNITY_LIGHTNING=1` in `.env` and restart. It replaces the satellites, and lightning alerts are then off.
+Versions before 2.0 used a volunteer lightning network whose terms do not allow this use. Stormtrace no longer contacts it, and deletes what it had saved from it.
 
 A new install builds up its lightning history as it runs. To load earlier history, add a `LIGHTNING_API_KEY` to `.env` (copy `.env.example` to start) and restart. The key stays on your local server, and your plan needs to cover the history you ask for.
 

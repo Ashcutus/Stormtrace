@@ -121,9 +121,13 @@ const provenance = (time, provider = "goes-glm") => ({ provider, sourceAuthority
 const flash = (app, age, lat = -10.05, lon = -50.05) => ({ id: `${age}:${lat}`, satellite: "goes19", time: app.now() - age, lat, lon, flashes: 1, deviation: 10000, provenance: provenance(app.now() - age) });
 const flashesHeld = (app) => total([...app.state.strikes.values()]);
 
-test("the volunteer network is off unless it is switched on", () => {
-  const app = loadApp(); app.connectFeed(); assert.equal(app.sockets.length, 0);
-  app.state.communityLightning = true; app.connectFeed(); assert.equal(app.sockets.length, 1);
+test("what the retired volunteer feed had saved is deleted, once, and nothing else", async () => {
+  const app = loadApp(), replaced = [], now = app.now();
+  const saved = [{ id: "123", time: now - 1000, lat: 1, lon: 1 }, { id: "124", time: now - 900, lat: 1, lon: 1, provenance: provenance(now, "lightningmaps") },
+    { id: "provider:9", time: now - 800, lat: 1, lon: 1 }, { ...flash(app, 700), id: "cell:goes19:1:1:1", latest: now - 700 }];
+  app.useStrikeStorage({ load: async () => saved, replace: (_db, ids, rows) => replaced.push([Array.from(ids), rows.length]) });
+  app.state.db = {}; await app.loadHistory();
+  assert.deepEqual(replaced, [[["123", "124"], 0]]); assert.deepEqual([...app.state.strikes.keys()], ["provider:9", "cell:goes19:1:1:1"]);
 });
 
 test("new flashes add to a storm cell, and a fresh start replaces what was saved", () => {
@@ -159,11 +163,10 @@ test("the live view keeps Meteosat's last picture until the next one can arrive"
   app.advance(13 * 60000); app.render(); assert.equal(app.els.visibleCount.textContent, "0");
 });
 
-test("alerts use satellite lightning near the saved location and never the volunteer network", () => {
+test("alerts use satellite lightning near the saved location", () => {
   const app = loadApp({ notificationPermission: "granted" });
   Object.assign(app.state, { userLocation: { lat: -10, lon: -50, accuracy: 0 }, notificationsEnabled: true, radiusMiles: 20 });
   batch(app, [flash(app, 10 * 60000), flash(app, 5000, 20)]); assert.equal(app.notifications.length, 0, "old, or far away");
-  app.checkProximityAlert({ ...flash(app, 1000), region: "Test", satellite: undefined, provenance: provenance(app.now(), "lightningmaps") }); assert.equal(app.notifications.length, 0);
   batch(app, [flash(app, 5000, 20), flash(app, 6000)]); assert.equal(app.notifications.length, 1); assert.match(app.notifications[0].body, /^About /);
   app.document.hidden = true;
   app.state.userLocation = { lat: 40, lon: -106.2, accuracy: 0 };

@@ -16,7 +16,7 @@ test('source registry is complete, immutable and does not activate deferred prov
   assert.throws(() => C.getSource('missing'), { code: 'configuration' });
   assert.throws(() => C.getSource('__proto__'), { code: 'configuration' });
   const registry = new C.ProviderRegistry(); assert.equal(registry.get('usgs'), null);
-  const provider = { id: 'lightningmaps' }; registry.register(provider); assert.equal(registry.get(provider.id), provider);
+  const provider = { id: 'goes-glm' }; registry.register(provider); assert.equal(registry.get(provider.id), provider);
   assert.throws(() => registry.register(provider), { code: 'configuration' });
 });
 
@@ -140,7 +140,7 @@ test('provider-scoped count retention bounds local history without evicting othe
   const storage = new MemoryStorageAdapter(); let clock = 100;
   const history = new C.RevisionHistory(storage, { now: () => clock++ });
   for (let i = 0; i < 5; i++) await history.record(makeEvent({ id: `eq${i}` }));
-  assert.equal(await history.retain({ before: 0, provider: 'lightningmaps', maxEvents: 0 }), 0);
+  assert.equal(await history.retain({ before: 0, provider: 'lightning-history', maxEvents: 0 }), 0);
   assert.equal(await history.retain({ before: 0, provider: 'usgs', maxEvents: 2 }), 3);
   assert.deepEqual((await storage.entries()).map(([, row]) => row.eventId).sort(), ['eq3', 'eq4']);
   await assert.rejects(history.retain({ before: 0, maxEvents: -1 }), TypeError);
@@ -161,7 +161,7 @@ test('CAP warnings can preserve official colour, provenance, geometry and local 
   const revisions = await history.revisions(source.id, cap.identifier);
   assert.equal(revisions.length, 2); assert.equal(revisions[0].event.sourceSeverity.colour, 'Amber'); assert.equal(revisions[0].event.domainPayload.cap.references[0].identifier, 'warning-1');
   assert.equal(revisions[0].event.provenance.upstreamId, cap.identifier); assert.equal(revisions[0].event.geometry.type, 'Polygon');
-  assert.equal(C.provenanceFreshness(C.provenance(C.getSource('lightningmaps'), { fetchedAt: 1000, observedAt: 1000 }), 200000), 'stale');
+  assert.equal(C.provenanceFreshness(C.provenance(C.getSource('goes-glm'), { fetchedAt: 1000, observedAt: 1000 }), 200000), 'stale');
 });
 
 test('event-limit retention reuses the age-pass bulk read unless that pass changed rows', async () => {

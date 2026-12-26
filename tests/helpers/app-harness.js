@@ -48,7 +48,6 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
   let nextTimer = 1;
   const timers = new Map();
   const elements = new Map();
-  const sockets = [];
   const notifications = [];
   const document = {
     hidden: false,
@@ -80,11 +79,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
     localStorage: storage || { getItem: () => null, setItem() {} },
     fetch,
     indexedDB,
-    WebSocket: class {
-      constructor(url) { this.url = url; sockets.push(this); }
-      close() {}
-      send() {}
-    },
+    AbortSignal,
     setTimeout(callback, delay = 0) {
       const id = nextTimer++;
       timers.set(id, { callback, time: now + delay });
@@ -154,7 +149,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
     removeLayer(marker) { markers.delete(marker); },
   };
   return {
-    ...app, notifications, navigator: context.navigator, document, elements, bounds, markers, timers, sockets,
+    ...app, useStrikeStorage: (methods) => Object.assign(context.StormtracePlatform.strikeStorage, methods), notifications, navigator: context.navigator, document, elements, bounds, markers, timers,
     now: () => now,
     advance(milliseconds) {
       const target = now + milliseconds;

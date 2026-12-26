@@ -7,27 +7,14 @@ const now = Date.parse('2026-10-01T12:00:01Z');
 const flash = { flash_id: 'native-1', flash_timestamp_utc: '2026-10-01T12:00:00', lat: '51', lon: '-1' };
 const response = (payload, status = 200) => ({ ok: status === 200, status, headers: { get: () => '60' }, json: async () => payload });
 
-test('V1 live subscription, timestamps, polarity, IDs and receiver status stay equivalent', () => {
-  const p = new C.LightningMapsProvider({ now: () => now });
-  assert.equal(p.url, 'wss://live2.lightningmaps.org/'); assert.equal(p.subscription().v, 24); assert.deepEqual(p.subscription().p, [85, 180, -85, -180]);
-  const result = p.message(JSON.stringify({ strokes: [{ id: 42, time: 1790856000000000000, lat: 51, lon: -1, dev: 200, pol: -1 }] }));
-  assert.equal(result.records.length, 1); const strike = result.records[0];
+test('V1 records keep their timestamps, polarity and IDs, and gain provenance only from a named source', () => {
+  const strike = C.normalizeStrike({ id: 42, time: 1790856000000000000, lat: 51, lon: -1, dev: 200, pol: -1 }, now);
   assert.equal(strike.time, now - 1000); assert.equal(strike.id, '42'); assert.equal(strike.deviation, 200); assert.equal(strike.polarity, -1);
-  assert.equal(strike.provenance.upstreamId, '42'); assert.equal(strike.provenance.fetchedAt, now);
-  assert.equal(C.lightningEvent(strike).domainPayload.polarity, -1); assert.equal(C.lightningEvent(strike).geometry.type, 'Point');
-  const normalizedAgain = C.normalizeStrike(strike, now); assert.equal(normalizedAgain.deviation, 200); assert.equal(normalizedAgain.polarity, -1);
-  assert.deepEqual(normalizedAgain.provenance, strike.provenance);
-  assert.deepEqual(p.message(JSON.stringify({ cid: 'client', con: 12, port: 8 })).receiver, { viewers: 12, name: '8' });
-  assert.equal(C.lightningEvent({ id: 'legacy' }), null);
-});
-
-test('malformed live messages are isolated, observable, and partial rejection is degraded', () => {
-  const logs = []; const p = new C.LightningMapsProvider({ now: () => now, log: (e) => logs.push(e) });
-  for (const [data, code] of [['bad', 'parse'], ['null', 'malformed'], ['{"strokes":{}}', 'malformed'], ['{"strokes":[{"lat":999,"lon":0}]}', 'malformed']]) assert.throws(() => p.message(data), { code });
-  assert.equal(p.health.consecutiveFailures, 4); assert.ok(logs.length >= 4);
-  const result = p.message(JSON.stringify({ strokes: [{ time: now, lat: 0, lon: 0 }, { time: now, lat: 99, lon: 0 }] }));
-  assert.equal(result.records.length, 1); assert.equal(result.health.freshness, 'malformed');
-  assert.equal(p.message('{}').health.freshness, 'fresh');
+  const [named] = C.normalizeBackfillResponse({ fetchedAt: now, flashes: [strike] });
+  assert.equal(named.provenance.provider, 'lightning-history'); assert.equal(named.provenance.fetchedAt, now);
+  assert.equal(C.lightningEvent(named).domainPayload.polarity, -1); assert.equal(C.lightningEvent(named).geometry.type, 'Point');
+  assert.deepEqual(C.normalizeStrike(named, now), named); assert.equal(C.lightningEvent({ id: 'legacy' }), null);
+  for (const bad of [null, 'text', { lat: 999, lon: 0 }, { lat: 0 }, { lat: 'x', lon: 0 }]) assert.equal(C.normalizeStrike(bad, now), null);
 });
 
 test('history provider preserves V1 projection and attaches source IDs, times and health', async () => {

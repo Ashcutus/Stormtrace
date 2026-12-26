@@ -88,16 +88,15 @@ test('V1 application receives normalized live/backfill data and persists source 
   const idb = new IDBFactory();
   const app = loadApp({ indexedDB: idb, keyRange: IDBKeyRange, fetch: async () => ({ ok: true, json: async () => ({ configured: true, fetchedAt: 1800000000000, flashes: [{ id: 'provider:historic', time: 1799999999000, lat: 51, lon: -1, polarity: 0, deviation: 0 }], health: { freshness: 'fresh' } }) }) });
   await app.initializeRevisionHistory();
-  app.state.communityLightning = true;
-  app.connectFeed();
-  app.sockets[0].onmessage({ data: JSON.stringify({ strokes: [{ id: 'live', time: app.now(), lat: 51, lon: -1, pol: -1, dev: 20 }] }) });
-  await app.loadProviderHistory();
+  // The satellites have watched this place since five minutes ago, so a later record from the key is not counted again.
+  const cell = { id: 'cell:meteosat:1:1:1', satellite: 'meteosat', time: app.now() - 300000, latest: app.now(), lat: 51, lon: -1, flashes: 3, provenance: C.provenance(C.getSource('meteosat-li'), { fetchedAt: app.now(), upstreamId: 'frame', observedAt: app.now() }) };
+  app.ingestStrikes([cell], false, false); await app.loadProviderHistory(); assert.equal(app.state.strikes.size, 1);
+  app.state.strikes.delete(cell.id); await app.loadProviderHistory();
   await app.persistRevisions([...app.state.strikes.values()]);
-  const live = await app.state.revisionHistory.revisions('lightningmaps', 'live');
+  const live = await app.state.revisionHistory.revisions('meteosat-li', cell.id);
   const backfill = await app.state.revisionHistory.revisions('lightning-history', 'provider:historic');
-  assert.equal(live.length, 1); assert.equal(live[0].event.provenance.upstreamId, 'live'); assert.equal(live[0].event.domainPayload.polarity, -1);
+  assert.equal(live.length, 0, 'storm cells have an archive of their own');
   assert.equal(backfill.length, 1); assert.equal(backfill[0].event.provenance.upstreamId, 'historic'); assert.equal(backfill[0].event.provenance.fetchedAt, app.now());
-  assert.equal(app.state.providerHealth['lightningmaps'].freshness, 'fresh');
   app.state.revisionHistory.storage.close();
 });
 
