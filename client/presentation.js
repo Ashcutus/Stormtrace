@@ -7,6 +7,7 @@
   let zone = 'uk';
   function setTimeZone(value) { zone = value === 'system' ? 'system' : 'uk'; }
   function timeZone() { return zone; }
+  const time = (value) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(zone === 'system' ? {} : { timeZone: 'Europe/London' }) }).format(value);
   // A warning's validity period as the most prominent detail: whether it is in force,
   // then the period itself. NSWWS requires UK-local times, so this ignores the time preference.
   const ukPart = (value, options) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', ...options }).format(value);
@@ -176,5 +177,5 @@
     };archive.renderArchive();
   }
   function matches(r, query) { return !query || JSON.stringify([r.sourceAuthority,r.domainPayload.title,r.domainPayload.headline,r.domainPayload.place,r.domainPayload.classification,r.domainPayload.status,r.domainPayload.centre,r.domainPayload.county,r.domainPayload.riverOrSea,r.domainPayload.badge,r.kind,r.domainPayload.classificationLabel,r.domainPayload.affectedAreas,r.domainPayload.areas,r.domainPayload.weatherTypes,r.domainPayload.details]).toLowerCase().includes(query); }
-  globalThis.StormtraceUI={date,fixedUkDate,setTimeZone,timeZone,depth,text,keyed,healthMessage,sourceStatus,popupHealth,refreshPopupHealth,scrollTo,cardActions,validity,validityStatus,ukPeriod,popupOptions,popupMaxHeight,worldMinZoom,showOnMap,vectorMapAvailable,reducedMotion,flyOptions,collection,archiveView,matches};
+  globalThis.StormtraceUI={date,time,fixedUkDate,setTimeZone,timeZone,depth,text,keyed,healthMessage,sourceStatus,popupHealth,refreshPopupHealth,scrollTo,cardActions,validity,validityStatus,ukPeriod,popupOptions,popupMaxHeight,worldMinZoom,showOnMap,vectorMapAvailable,reducedMotion,flyOptions,collection,archiveView,matches};
 })();

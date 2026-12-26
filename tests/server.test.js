@@ -5,9 +5,9 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createStormtraceServer, normalizeHistoryFlashes } from "../server.js";
 
-function request(port, path) {
+function request(port, path, headers = {}) {
   return new Promise((resolve, reject) => {
-    const call = http.request({ host: "127.0.0.1", port, path }, (response) => {
+    const call = http.request({ host: "127.0.0.1", port, path, headers }, (response) => {
       let body = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => { body += chunk; });
@@ -119,4 +119,36 @@ test('radar HTTP routes serve normalized frames and PNG resources and sanitize f
   const metadata=await request(port,'/api/radar');assert.equal(metadata.status,200);assert.deepEqual(JSON.parse(metadata.body).records,[]);
   const image=await request(port,'/api/radar/frame?key=test-frame');assert.equal(image.status,200);assert.equal(image.headers['content-type'],'image/png');
   const error=await request(port,'/api/radar/frame?key=arbitrary');assert.equal(error.status,502);assert.doesNotMatch(error.body,/private details/);
+});
+
+test("both servers answer only to this computer's own names, and leave the volunteer network out", async (context) => {
+  const server = createStormtraceServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address(), hosts = [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `evil.example:${port}`, "127.0.0.1.evil.example"];
+  const node = [];
+  for (const host of hosts) node.push((await request(port, "/api/health", { host })).status);
+  assert.deepEqual(node, [200, 200, 200, 403, 403]);
+  const home = await request(port, "/"), policy = home.headers["content-security-policy"];
+  assert.match(policy, /https:\/\/noaa-goes19\.s3\.amazonaws\.com/); assert.match(policy, /https:\/\/view\.eumetsat\.int/); assert.doesNotMatch(policy, /lightningmaps/);
+  assert.equal(JSON.parse((await request(port, "/api/health")).body).communityLightning, false);
+
+  const python = JSON.parse(execFileSync("python3", ["-c", `
+import http.client, json, sys, threading
+from http.server import ThreadingHTTPServer
+import server
+server.Handler.log_message = lambda *args: None
+http_server = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+threading.Thread(target=http_server.serve_forever, daemon=True).start()
+port = http_server.server_address[1]
+def ask(path, host, method="GET"):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    connection.request(method, path, headers={"Host": host})
+    response = connection.getresponse(); body = response.read()
+    return response.status, response.getheader("Content-Security-Policy"), body.decode()
+hosts = [f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}", f"evil.example:{port}", "127.0.0.1.evil.example"]
+print(json.dumps({"get": [ask("/api/health", host)[0] for host in hosts], "head": ask("/", "evil.example", "HEAD")[0], "post": ask("/api/bar-status", "evil.example", "POST")[0], "policy": ask("/", hosts[0])[1], "community": json.loads(ask("/api/health", hosts[0])[2])["communityLightning"]}))
+`], { encoding: "utf8" }));
+  assert.deepEqual(python.get, node); assert.equal(python.head, 403); assert.equal(python.post, 403); assert.equal(python.community, false);
+  assert.equal(python.policy, policy);
 });

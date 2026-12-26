@@ -88,6 +88,7 @@ test('V1 application receives normalized live/backfill data and persists source 
   const idb = new IDBFactory();
   const app = loadApp({ indexedDB: idb, keyRange: IDBKeyRange, fetch: async () => ({ ok: true, json: async () => ({ configured: true, fetchedAt: 1800000000000, flashes: [{ id: 'provider:historic', time: 1799999999000, lat: 51, lon: -1, polarity: 0, deviation: 0 }], health: { freshness: 'fresh' } }) }) });
   await app.initializeRevisionHistory();
+  app.state.communityLightning = true;
   app.connectFeed();
   app.sockets[0].onmessage({ data: JSON.stringify({ strokes: [{ id: 'live', time: app.now(), lat: 51, lon: -1, pol: -1, dev: 20 }] }) });
   await app.loadProviderHistory();

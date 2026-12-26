@@ -68,6 +68,12 @@ Opt-in soak diagnostics use a numeric-only platform HTTP snapshot and a separate
 
 The existing feed subscription, strike IDs/time units, region presentation, history endpoint shape, settings, manual/coarse-location behaviour, reconnect/pause/demo logic, cooldown and launch behaviour are retained. Node and Python history responses add health/provenance metadata without removing `configured`/`flashes`. Polarity and deviation now survive normalized cache reloads instead of being discarded. The manifest remains the sole application version source.
 
+## Satellite lightning
+
+`providers/satellite-lightning.js` turns GOES files and Meteosat pictures into records; `client/lightning-feed.js` polls only the satellites that `wantedSatellites()` names, each at its own pace, with back-off. `core/lightning.js` decides which one satellite reports a place, so no flash is counted twice, and groups flashes into storm cells of 0.2° and five minutes. A cell's ID comes from its satellite, time slot and place; its position and first time stay fixed, and later flashes add to `flashes` and move `latest`.
+
+Cells are written once their five minutes are over (all of them when the window hides or closes). After 75 minutes they join hourly 0.5° cells in one transaction. A poll that starts again after a gap returns `since`: from then on its records are complete and replace what was saved. Meteosat pictures are always complete, and pictures older than 70 minutes are never fetched again, so a restart cannot count anything twice. Time windows are measured from a cell's last flash plus the usual delay of its satellite. Storm cells are not kept as source revisions.
+
 Deliberate debt: the application still owns WebSocket reconnect/pause lifecycle and strike-specific relevance/rendering; the V1 cache is separate from general revisions to avoid a risky migration. Python maintains duplicate historical and warnings transports/normalizers, tested against Node, because Node is an optional runtime. Linux window management stays in the GTK shell adapter. Declaration contracts do not replace runtime provider fixture validation. Large revision archives will need indexed time queries and explicit domain retention/storage budgets; current queries favor a small local implementation. Native GTK/GeoClue/desktop notification delivery still needs a manual smoke check in the real desktop session; automated tests cover the shared boundaries and policies rather than real location/network feeds.
 
 

@@ -100,7 +100,7 @@ def opener(request,timeout):
     return Response(json.dumps(payload).encode())
 p=USGSEarthquakeProvider(opener=opener,clock=lambda:clock[0]);a=p.current();assert p.current()==a;assert len(calls)==1
 server.EARTHQUAKES_PROVIDER=p
-handler=object.__new__(server.Handler);handler.path='/api/earthquakes';handler.send_json=lambda code,body: {'status':code,'body':body}
+handler=object.__new__(server.Handler);handler.path='/api/earthquakes';handler.headers={};handler.send_json=lambda code,body: {'status':code,'body':body}
 route=handler.do_GET();assert route['status']==200
 clock[0]+=60000;broken[0]=True
 error=handler.do_GET();assert error['status']==502;assert error['body']['providerError']['code']=='rate_limited'

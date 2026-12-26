@@ -124,3 +124,30 @@ test('the bar widget reads only known alert kinds from health and ignores anythi
   for (const text of ['invalid', '{}', JSON.stringify({ alert: { kind: 'other' } }), JSON.stringify({ alert: null })]) assert.equal(context.alertFrom(text).kind, '');
   assert.ok(qml.includes('dimmed: !root.serverReady') && qml.includes('active: root.serverReady && root.alertKind !== ""'), 'urgent colour is reserved for alerts');
 });
+
+test('a widespread flood is checked to the end, severe warnings first, and says what is still to come', async () => {
+  const saved = globalThis.StormtraceFloods.validBatch, asked = [], timers = [];
+  const [realTimeout, realInterval] = [globalThis.setTimeout, globalThis.setInterval];
+  const flood = (index, level) => ({ id: `f${index}`, domainPayload: { status: 'ACTIVE', level, classification: 'Flood warning', headline: 'River', areaId: `area${index}`, sourceTimes: {} } });
+  // The one that covers home is the 150th in the list.
+  const records = Array.from({ length: 160 }, (_, index) => flood(index, index === 159 ? 1 : 2));
+  try {
+    globalThis.StormtraceFloods.validBatch = (batch) => batch;
+    globalThis.setTimeout = (run, delay) => { timers.push({ run, delay }); return timers.length; }; globalThis.setInterval = (run, delay) => { timers.push({ run, delay, repeats: true }); return timers.length; };
+    const alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, fetch: async (url) => {
+      if (url === '/api/floods') return { ok: true, json: async () => ({ records }) };
+      const id = decodeURIComponent(url.split('id=')[1]); asked.push(id);
+      return { ok: true, json: async () => ({ features: [{ geometry: id === 'area149' ? square(-5, 50, -3, 51) : square(0, 51, 1, 52) }] }) };
+    } });
+    await alerts.start();
+    assert.equal(asked.length, 100); assert.equal(asked[0], 'area159', 'the severe one first');
+    assert.equal(alerts.state.status.flood.unchecked, 60); assert.equal(alerts.state.matches.length, 0);
+    const next = timers.find((timer) => timer.delay === 60000); assert.ok(next, 'the rest follow within a minute');
+    globalThis.document = { hidden: true };
+    await next.run();
+    assert.equal(asked.length, 160); assert.equal(new Set(asked).size, 160); assert.equal(alerts.state.status.flood.unchecked, 0);
+    assert.deepEqual(alerts.state.matches.map((match) => match.id), ['f149']);
+    await timers.find((timer) => timer.repeats).run(); assert.equal(asked.length, 160, 'outlines are kept');
+    alerts.stop();
+  } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; delete globalThis.document; }
+});

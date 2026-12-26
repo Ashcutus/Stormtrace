@@ -33,5 +33,9 @@
       store.index("time").openCursor().onsuccess = (event) => { const cursor = event.target.result; if (cursor && remaining > 0) { cursor.delete(); remaining--; cursor.continue(); } };
     };
   }
-  Object.assign(P.strikeStorage, { load, write, prune, cap });
+  function replace(db, ids, strikes) {
+    const store = db.transaction("strikes", "readwrite").objectStore("strikes");
+    ids.forEach((id) => store.delete(id)); strikes.forEach((strike) => store.put(strike));
+  }
+  Object.assign(P.strikeStorage, { load, write, prune, cap, replace });
 })();

@@ -23,6 +23,9 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const HOST = process.env.STORMTRACE_HOST || "127.0.0.1";
 const PORT = Number(process.env.STORMTRACE_PORT || 4177);
 const API_KEY = process.env.LIGHTNING_API_KEY || readLocalKey(ROOT);
+// The volunteer lightning network, for its participants and people it has allowed.
+const COMMUNITY_LIGHTNING = (process.env.STORMTRACE_COMMUNITY_LIGHTNING || readLocalSetting(ROOT, "STORMTRACE_COMMUNITY_LIGHTNING")) === "1";
+const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
 const APP_VERSION = JSON.parse(readFileSync(resolve(ROOT, "manifest.json"), "utf8")).version;
 const UPDATE_MANIFEST_URL = process.env.STORMTRACE_UPDATE_MANIFEST_URL
   || "https://raw.githubusercontent.com/Ashcutus/Stormtrace/main/manifest.json";
@@ -57,6 +60,8 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
   } catch {
     return json(response, 400, { error: "Invalid request URL" });
   }
+  // Another website can point its own name at this computer; only this computer's names are answered.
+  if (["127.0.0.1", "localhost", "::1"].includes(HOST) && !LOOPBACK.includes(url.hostname)) return json(response, 403, { error: "Unknown host" });
 
   if (url.pathname === "/api/diagnostics") {
     if (request.method === "POST") {
@@ -88,6 +93,7 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
       root: ROOT,
       pid: process.pid,
       historyProvider: Boolean(API_KEY),
+      communityLightning: COMMUNITY_LIGHTNING,
       alert: currentBarAlert(barAlert),
     });
   }
@@ -181,7 +187,7 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tiles.openfreemap.org",
-      "connect-src 'self' wss://live2.lightningmaps.org https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
+      `connect-src 'self' ${COMMUNITY_LIGHTNING ? "wss://live2.lightningmaps.org " : ""}https://noaa-goes18.s3.amazonaws.com https://noaa-goes19.s3.amazonaws.com https://view.eumetsat.int https://nominatim.openstreetmap.org https://tiles.openfreemap.org`,
       "font-src 'self'",
       "worker-src 'self' blob:",
     ].join("; "),

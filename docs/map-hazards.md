@@ -1,6 +1,6 @@
 # Map layers
 
-Use **Layers**, at the top left of the map, to add hazard layers to the main map. The same panel controls lightning strikes and radar. The flood and earthquake layers are off by default. Enabled layers refresh every 15 minutes while Stormtrace is visible, and **Refresh layers** checks them straight away. Turning a layer off removes it.
+Use **Layers**, at the top left of the map, to add hazard layers to the main map. The same panel controls lightning and radar. The flood and earthquake layers are off by default. Enabled layers refresh every 15 minutes while Stormtrace is visible, and **Refresh layers** checks them straight away. Turning a layer off removes it.
 
 ## England flood warning areas
 

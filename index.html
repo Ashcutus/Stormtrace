@@ -86,7 +86,7 @@
         <div class="toolbar-end">
           <div class="time-filter" role="group" aria-label="Lightning window">
             <span class="filter-label">Lightning window</span>
-            <button class="segment active" data-window="live" title="Strikes from the last 15 minutes">Live</button>
+            <button class="segment active" data-window="live" title="Lightning from the last 15 minutes">Live</button>
             <button class="segment" data-window="60">1h</button>
             <button class="segment" data-window="360">6h</button>
             <button class="segment" data-window="1440" title="Rolling history collected on this device">24h</button>
@@ -119,7 +119,7 @@
               </div>
               <label class="layer-row">
                 <input id="mapLightning" type="checkbox" checked />
-                <span><strong>Lightning strikes</strong><small>Hiding strikes keeps alerts, stats and history running.</small></span>
+                <span><strong>Lightning</strong><small>Hiding it keeps alerts, stats and history running.</small></span>
               </label>
               <label class="layer-row">
                 <input id="radarButton" type="checkbox" aria-controls="radarPanel" />
@@ -145,10 +145,10 @@
             </div>
           </details>
 
-          <div class="map-overlay legend" aria-label="Strike age legend">
-            <span class="eyebrow">Strike age</span>
+          <div class="map-overlay legend" aria-label="Lightning age legend">
+            <span class="eyebrow">Lightning age</span>
             <div class="legend-row" id="legendNow"><i class="age-now"></i><span>&lt; 5 min</span></div>
-            <div class="legend-row" id="legendRecent"><i class="age-recent"></i><span>5–15 min</span></div>
+            <div class="legend-row" id="legendRecent"><i class="age-recent"></i><span>Over 5 min</span></div>
             <div class="legend-row" id="legendOld" hidden><i class="age-old"></i><span>1–24 hr</span></div>
           </div>
 
@@ -174,7 +174,7 @@
           <div class="latest-strip">
             <div class="latest-icon">ϟ</div>
             <div>
-              <span class="eyebrow">Latest strike</span>
+              <span class="eyebrow">Latest lightning</span>
               <strong id="latestLocation">Waiting for the live network</strong>
             </div>
             <div class="latest-meta">
@@ -236,12 +236,12 @@
             <summary>Lightning activity</summary>
             <section class="stats-grid" aria-label="Lightning statistics">
               <article class="stat-card accent">
-                <span class="eyebrow">Strikes in view</span>
+                <span class="eyebrow">Flashes in view</span>
                 <strong id="visibleCount">0</strong>
                 <span id="renderCoverage" class="render-coverage"></span><span id="visibleWindow">Live · 15 min · map view</span>
               </article>
               <article class="stat-card">
-                <span class="eyebrow">Global rate</span>
+                <span class="eyebrow">Flash rate</span>
                 <strong><span id="globalRate">0</span><small>/min</small></strong>
                 <span id="rateTrend">Collecting baseline</span>
               </article>
@@ -253,7 +253,7 @@
                 <button class="mini-button" id="hotspotFocus" title="Focus the leading hotspot">Focus top</button>
               </div>
               <div class="hotspot-list" id="hotspotList">
-                <div class="empty-state">Waiting for enough strikes to identify active cells…</div>
+                <div class="empty-state">Waiting for enough lightning to find active areas…</div>
               </div>
             </section>
           </details>
@@ -267,7 +267,7 @@
                 <span class="target-icon">⌾</span>
                 <div>
                   <strong>Location not set</strong>
-                  <span>Set it once to monitor nearby strikes.</span>
+                  <span>Set it once to watch for lightning nearby.</span>
                 </div>
               </div>
               <div class="location-actions">
@@ -557,7 +557,7 @@
           <p>UK warning summaries work without setup; full warning details need a free Met Office key. Live floods currently cover England; Wales, Scotland and Northern Ireland link to official services. Radar coverage varies and missing observations do not mean dry weather.</p>
           <p>Pause, reconnect, the lightning window, hotspots and nearby alerts apply to lightning. Other views refresh independently while open. This app is for situational awareness; always consult official warnings.</p>
           <h3>Lightning source and history</h3>
-          <p>Stormtrace listens to a community lightning feed and keeps a rolling 24-hour cache in this app. On a new install, the longer windows fill up as the app runs.</p>
+          <p>Lightning comes from weather satellites run by NOAA and EUMETSAT. Stormtrace downloads only the ones that watch your map and your location, and keeps a rolling 24 hours on this computer. On a new install, the longer windows fill up as the app runs.</p>
           <p>Monitoring points and distance calculations stay local. External map services receive tile requests, place searches go to OpenStreetMap Nominatim, and automatic location uses the system service.</p>
           <p id="sourceTermsDetail"></p>
         </div>
@@ -688,10 +688,13 @@
     <script src="/core/model.js"></script>
     <script src="/core/geometry.js"></script>
     <script src="/core/history.js"></script>
+    <script src="/core/lightning.js"></script>
     <script src="/core/xml.js"></script>
     <script src="/core/cap.js"></script>
     <script src="/providers/registry.js"></script>
     <script src="/providers/lightning.js"></script>
+    <script src="/vendor/jsfive/hdf5.js"></script>
+    <script src="/providers/satellite-lightning.js"></script>
     <script src="/providers/geocoding.js"></script>
     <script src="/platform/browser.js"></script>
     <script src="/platform/strike-cache.js"></script>
@@ -705,6 +708,7 @@
     <script src="/client/warning-map.js"></script>
     <script src="/client/radar.js"></script>
     <script src="/platform/diagnostics-browser.js"></script>
+    <script src="/client/lightning-feed.js"></script>
     <script src="/client/map-hazards.js"></script>
     <script src="/client/hazard-alerts.js"></script>
     <script src="/app.js" defer></script>

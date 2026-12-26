@@ -32,6 +32,9 @@ REPOSITORY_URL = "https://github.com/Ashcutus/Stormtrace"
 
 
 API_KEY = local_api_key(ROOT)
+# The volunteer lightning network, for its participants and people it has allowed.
+COMMUNITY_LIGHTNING = local_setting(ROOT, "STORMTRACE_COMMUNITY_LIGHTNING") == "1"
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HISTORY_PROVIDER = LightningHistoryProvider(API_KEY)
 WARNINGS_PROVIDER = MetOfficeWarningsProvider(local_setting(ROOT, "METOFFICE_WARNINGS_API_KEY"))
 
@@ -71,8 +74,14 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def known_host(self):
+        """Another website can point its own name at this computer; only this computer's names are answered."""
+        try: return HOST not in LOOPBACK or urlparse("http://" + self.headers.get("Host", HOST)).hostname in LOOPBACK
+        except ValueError: return False
+
     def do_POST(self):
         global DIAGNOSTICS_SAMPLE, BAR_ALERT
+        if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         if self.path == "/api/radar/setup":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
             if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
@@ -99,6 +108,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, TypeError, AttributeError): return self.send_json(400, {})
 
     def do_GET(self):
+        if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         parsed = urlparse(self.path)
         if parsed.path == "/api/diagnostics":
             return self.send_json(200, {"enabled": DIAGNOSTICS_ENABLED, "sample": DIAGNOSTICS_SAMPLE if DIAGNOSTICS_ENABLED else None})
@@ -110,6 +120,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "root": str(ROOT),
                 "pid": os.getpid(),
                 "historyProvider": bool(API_KEY),
+                "communityLightning": COMMUNITY_LIGHTNING,
                 "alert": current_bar_alert(int(time.time() * 1000)),
             })
         if parsed.path == "/api/update":
@@ -172,6 +183,7 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_HEAD(self):
+        if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         if any(part.startswith(".") for part in unquote(urlparse(self.path).path).split("/")):
             return self.send_json(404, {"error": "Not found"})
         return super().do_HEAD()
@@ -187,7 +199,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
                 "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tiles.openfreemap.org",
-                "connect-src 'self' wss://live2.lightningmaps.org https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
+                "connect-src 'self' " + ("wss://live2.lightningmaps.org " if COMMUNITY_LIGHTNING else "") + "https://noaa-goes18.s3.amazonaws.com https://noaa-goes19.s3.amazonaws.com https://view.eumetsat.int https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
                 "font-src 'self'",
                 "worker-src 'self' blob:",
             ]))

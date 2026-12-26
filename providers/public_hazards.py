@@ -165,6 +165,12 @@ def normalize_volcanoes(raw, fetched):
         records.append(record)
     return unique(records)
 
+def decode(body):
+    """Text as the source says it is written: most send UTF-8, but the Smithsonian's reports declare ISO-8859-1."""
+    declared=re.match(rb'\s*<\?xml[^>]*\bencoding=["\']([A-Za-z0-9._-]+)["\']',body[:200])
+    name=declared.group(1).decode('ascii').lower() if declared else 'utf-8'
+    return body.decode({'iso-8859-1':'cp1252','latin-1':'cp1252','windows-1252':'cp1252'}.get(name,'utf-8-sig'),'strict' if name.startswith('utf') else 'replace')
+
 def xml(raw):
     require(isinstance(raw,str) and len(raw.encode())<=MAX_BYTES and not re.search(r'<!DOCTYPE|<!ENTITY',raw,re.I))
     try: root=ET.fromstring(raw)
@@ -357,9 +363,9 @@ class PublicHazardProvider:
                 component=prior
             else:
                 try:
-                    with self.opener(Request(url,headers={'Accept':'application/json, application/xml, text/xml','User-Agent':'Stormtrace private non-commercial hazard viewer'}),timeout=15) as response:
+                    with self.opener(Request(url,headers={'Accept':'application/json, application/xml, text/xml','User-Agent':'Stormtrace weather and hazard viewer'}),timeout=15) as response:
                         body=response.read(MAX_BYTES+1);require(len(body)<=MAX_BYTES)
-                    raw=body.decode('utf-8-sig')
+                    raw=decode(body)
                     records=normalize_tsunamis([raw],self.clock(),(key,)) if self.id=='noaa-tsunami' else normalize_space([json.loads(raw),[]] if key=='conditions' else [{},json.loads(raw)],self.clock(),key)
                     for r in records:r['domainPayload']['capability']=key
                     component=dict(id=key,records=records,lastSuccessfulFetch=self.clock(),error=None,retryAt=0,cached=False)
@@ -386,9 +392,9 @@ class PublicHazardProvider:
             try:
                 values=[]
                 for url in URLS[self.id]:
-                    with self.opener(Request(url,headers={'Accept':'application/json, application/xml, text/xml, application/rss+xml','User-Agent':'Stormtrace private non-commercial hazard viewer'}),timeout=15) as response:
+                    with self.opener(Request(url,headers={'Accept':'application/json, application/xml, text/xml, application/rss+xml','User-Agent':'Stormtrace weather and hazard viewer'}),timeout=15) as response:
                         body=response.read(MAX_BYTES+1);require(len(body)<=MAX_BYTES)
-                    decoded=body.decode('utf-8-sig')
+                    decoded=decode(body)
                     values.append(decoded if self.id in ('gvp','noaa-tsunami','metoffice-warnings-rss') else json.loads(decoded))
                 result=normalize(self.id,values if self.id in ('swpc','noaa-tsunami','usgs-volcano') else values[0],self.clock())
                 self.health.update(lastSuccessfulFetch=self.clock(),sourceDataTimestamp=result['sourceDataTimestamp'],lastError=None,consecutiveFailures=0,available=True)

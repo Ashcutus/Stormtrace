@@ -14,9 +14,9 @@
   <img alt="Built for Omarchy" src="https://img.shields.io/badge/built%20for-Omarchy-ffe600">
 </p>
 
-![Stormtrace showing live lightning across the world, with a new strike flashing and hotspots and activity in the sidebar](docs/screenshots/overview.png)
+![Stormtrace showing lightning seen by weather satellites across the world, with hotspots and activity in the sidebar](docs/screenshots/overview.png)
 
-Watch thunderstorms light up the map as strikes are detected around the world, and get a quiet desktop alert if lightning comes close to you. When you want the bigger picture, one click brings up rain radar, UK weather warnings, floods, earthquakes, tropical cyclones, volcanoes, tsunami bulletins and space weather, all straight from official and public sources.
+Watch thunderstorms light up the map as weather satellites see them, and get a quiet desktop alert if lightning comes close to you. When you want the bigger picture, one click brings up rain radar, UK weather warnings, floods, earthquakes, tropical cyclones, volcanoes, tsunami bulletins and space weather, all straight from official and public sources.
 
 Your location stays on your computer. There's no account, no cloud service and nothing running in the background when Stormtrace is closed.
 
@@ -26,26 +26,26 @@ Your location stays on your computer. There's no account, no cloud service and n
 
 ### ⚡ Follow lightning as it happens
 
-New strikes appear within moments with a bright flash and spreading rings, so they catch your eye while you watch a storm. Strikes are coloured by age in your theme's colours: its yellow for the last five minutes, its accent for the last hour, and a muted shade for older ones. Switch between the live view and the last hour, six hours or 24 hours, and jump straight to the busiest storm with **Focus top**.
+Lightning comes from NOAA and EUMETSAT weather satellites, which see it from above, inside clouds as well as to the ground. In the Americas, new flashes appear in under a minute with a bright burst and spreading rings. Each dot is a small storm area: the more flashes, the larger the dot. Dots are coloured by age in your theme's colours: its yellow for the last five minutes, its accent for the last hour, and a muted shade for older ones. Switch between the live view and the last hour, six hours or 24 hours, and jump straight to the busiest storm with **Focus top**.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/regional-map.png" alt="Zoomed in on an active storm, with strikes coloured by age and a new strike flashing"></td>
-    <td width="50%"><img src="docs/screenshots/strike-details.png" alt="Details for a single lightning strike, including time, coordinates and uncertainty"></td>
+    <td width="50%"><img src="docs/screenshots/regional-map.png" alt="Zoomed in on an active storm, with dots sized by flashes and coloured by age"></td>
+    <td width="50%"><img src="docs/screenshots/strike-details.png" alt="Details for one storm area, including its flashes, time, coordinates and accuracy"></td>
   </tr>
   <tr>
     <td align="center"><sub>Zoom straight into the busiest storm</sub></td>
-    <td align="center"><sub>Every strike has its own details</sub></td>
+    <td align="center"><sub>Every storm area has its own details</sub></td>
   </tr>
 </table>
 
 ### 🔔 Know when it's getting close
 
-Set your location once, choose an alert radius between 5 and 50 miles, and turn on **Desktop alerts**. Stormtrace will let you know when lightning strikes inside that circle, at most once every two minutes. The sidebar keeps a running count and shows how far away the closest strike was.
+Set your location once, choose an alert radius between 5 and 50 miles, and turn on **Desktop alerts**. Stormtrace will let you know when lightning is seen inside that circle, at most once every two minutes. The sidebar keeps a running count and shows how far away the closest lightning was. In Europe, Africa and the Middle East, lightning reaches Stormtrace 5 to 15 minutes after it happens.
 
 You can also ask to hear about **amber and red Met Office weather warnings** covering your location, **England flood warnings** for your area, and **earthquakes** above a chosen size within a chosen distance. Each alert copies the official information once per update and links you back to the source.
 
-Even with the window closed, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running.
+While Stormtrace is running, on any workspace, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running: closing the window stops Stormtrace and its alerts.
 
 ![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts and hazard alert options](docs/screenshots/activity-monitoring.png)
 
@@ -190,19 +190,32 @@ Shortcuts pause while a dialog is open or you're typing. On narrow windows, the 
 - Your location, alert settings, appearance and lightning history stay on your computer.
 - Distances and alerts are worked out locally. Your location is never sent to any hazard source.
 - The map downloads tiles from OpenFreeMap or OpenStreetMap, place searches go to OpenStreetMap Nominatim, and automatic location uses your system's location service.
-- The lightning archive keeps up to 24 hours and 30,000 strikes.
+- Lightning is downloaded straight from NOAA's public archive and EUMETSAT's public map service. They see which satellite files you ask for, never your location.
+- The lightning archive keeps up to 24 hours: five-minute detail for the last hour or so, then hourly summaries.
 - The local service only listens on `127.0.0.1` and stops when you quit.
 
 ## Where the data comes from
 
-Live lightning comes from the LightningMaps/Blitzortung community network. It's an unofficial, volunteer-run feed, so coverage and delay vary from place to place, and its data is for private, non-commercial use only. Stormtrace reconnects automatically if the feed drops.
+Lightning comes from three weather satellites. Stormtrace downloads only the ones that watch your map or your location.
+
+| Where | Satellite | Delay | Detail |
+| --- | --- | --- | --- |
+| The Americas and nearby oceans | NOAA GOES-19 and GOES-18 | Under a minute | Every flash |
+| Europe, Africa, the Middle East and the eastern Atlantic | EUMETSAT Meteosat | 5 to 15 minutes | Flashes counted over five minutes; the count is the least that was seen |
+| Most of Asia, Australia, the western Pacific and the far north and south | None that is free to use | | No lightning or lightning alerts |
+
+Positions are accurate to about 10 km. Watching the Americas downloads up to about 100 MB an hour; Europe and Africa take about 2 MB an hour. Pausing lightning, or moving the map elsewhere, stops the downloads that aren't needed.
+
+Contains NOAA GOES-R data, and modified EUMETSAT Meteosat data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Neither organisation endorses Stormtrace.
+
+Earlier versions used the volunteer [Blitzortung](https://www.blitzortung.org/en/contact.php) network. Its raw data is only for participants and people it has explicitly allowed, and may not be used for warnings, so it's now off. If that includes you, set `STORMTRACE_COMMUNITY_LIGHTNING=1` in `.env` and restart. It replaces the satellites, and lightning alerts are then off.
 
 A new install builds up its lightning history as it runs. To load earlier history, add a `LIGHTNING_API_KEY` to `.env` (copy `.env.example` to start) and restart. The key stays on your local server, and your plan needs to cover the history you ask for.
 
 Every other source has its own coverage and limits, explained in its guide. Everything arrives over the internet on a best-effort basis, so for decisions about your safety, check the official source and your local authorities.
 
-- [Blitzortung project and data-use guidance](https://www.blitzortung.org/en/compendium.php)
-- [LightningMaps documentation](https://docs.lightningmaps.org/)
+- [NOAA GOES open data](https://registry.opendata.aws/noaa-goes/)
+- [EUMETSAT data policy](https://www-cdn.eumetsat.int/files/2026-01/45173%20-%20Data_Policy.pdf)
 - [Optional Lightning API documentation](https://lightningapi.dev/docs)
 - [OpenStreetMap copyright](https://www.openstreetmap.org/copyright)
 
@@ -242,7 +255,7 @@ If a crash left the service running, stop it with:
 ~/.config/omarchy/plugins/stormtrace.lightning/start-app.sh --stop
 ```
 
-**The map is blank or there are no strikes.** The map and lightning feed need a network connection. Press `R` to reconnect. The demo (see below) is a quick way to check the app itself is working.
+**The map is blank or there is no lightning.** The map and lightning need a network connection, and some parts of the world have no free lightning satellite (see [Where the data comes from](#where-the-data-comes-from)). Press `R` to reconnect. The demo (see below) is a quick way to check the app itself is working.
 
 **The longer time windows are empty.** The 24-hour archive starts filling the first time you run Stormtrace. Earlier history needs the optional Lightning API key described above.
 

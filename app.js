@@ -3,22 +3,28 @@
 
   const LIVE_WINDOW_MINUTES = 15;
   const HISTORY_HOURS = 24;
-  const MAX_STORED_STRIKES = 30000;
-  const MAX_RENDERED_STRIKES = 4000;
+  const MAX_STORED_STRIKES = 90000;
+  const MAX_RENDERED_STRIKES = 6000;
+  // Recent storm cells keep their detail for this long, then join the hourly ones. The "last hour" figures need it all.
+  const CELL_DETAIL_MS = 75 * 60 * 1000;
   const ALERT_MAX_AGE_MS = 2 * 60 * 1000;
   // Tolerate a local clock slightly behind the detection network.
   const ALERT_CLOCK_SKEW_MS = 30 * 1000;
   const UI = globalThis.StormtraceUI;
   const ALERT_COOLDOWN_MS = 2 * 60 * 1000;
   // New-strike flashes: only fresh live strikes, bounded so a busy storm cannot flood the DOM.
-  const FLASH_MAX_AGE_MS = 60 * 1000;
+  const FLASH_MAX_AGE_MS = 90 * 1000;
   const FLASH_DURATION_MS = 2600;
   const MAX_ACTIVE_FLASHES = 48;
   const core = globalThis.StormtraceCore;
   const platform = globalThis.StormtracePlatform;
-  const liveProvider = globalThis.StormtraceProviders.live;
+  const communityProvider = globalThis.StormtraceProviders.live;
   const providerRegistry = new core.ProviderRegistry();
-  providerRegistry.register(liveProvider);
+  const satelliteProviders = [
+    new core.GoesLightningProvider({ id: "goes19", log: globalThis.StormtraceProviders.log }),
+    new core.GoesLightningProvider({ id: "goes18", log: globalThis.StormtraceProviders.log }),
+    new core.MeteosatLightningProvider({ decodeImage: globalThis.StormtraceLightningFeed.decodeImage, log: globalThis.StormtraceProviders.log }),
+  ];
   const placeProvider = providerRegistry.register(new core.NominatimProvider({ log: globalThis.StormtraceProviders.log }));
   const isDemo = new URLSearchParams(location.search).get("demo") === "1";
 
@@ -144,6 +150,10 @@
     writeTimer: null,
     databaseMaintenanceTimer: null,
     themeRefreshing: false,
+    // The volunteer network is off unless this computer's owner is allowed to use it and says so in .env.
+    communityLightning: false,
+    openCells: new Map(),
+    flashCounts: [],
     socket: null,
     socketRetry: null,
     retryCount: 0,
@@ -211,10 +221,8 @@
     globalThis.StormtracePublicHazards.mount({ demo: isDemo, getMap: () => state.map });
     globalThis.StormtraceWarnings.mountWarnings({ getLocation: () => state.userLocation, demo: isDemo });
     globalThis.StormtraceWarningMap?.mount({demo:isDemo});
-    $("#sourceAuthority").textContent = liveProvider.source.authority;
-    $("#sourceTerms").textContent = liveProvider.source.licence.displayText;
-    $("#sourceTermsDetail").textContent = liveProvider.source.licence.detailText;
-    refreshAppMetadata();
+    await refreshAppMetadata();
+    describeLightningSource();
     updateClock();
     setInterval(() => { updateClock(); updateRelativeTimes(); }, 10000);
     updateRadiusUI();
@@ -223,9 +231,13 @@
     await refreshOmarchyTheme();
     setInterval(refreshOmarchyTheme, 5000);
     window.addEventListener("focus", refreshOmarchyTheme);
-    setInterval(() => { trimMemory(); scheduleRender(); scheduleStats(); }, 60000);
+    setInterval(() => {
+      settleCells(); archiveOlderCells(); trimMemory(); scheduleRender(); scheduleStats();
+      // The bar icon keeps watch while the window is hidden.
+      if (document.hidden) updateProximityStats();
+    }, 60000);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", flushStrikes);
+    window.addEventListener("pagehide", () => { settleCells(true); flushStrikes(); });
 
     if (!window.L) {
       showMapMessage("Map engine unavailable", "The map library could not load. Check the connection, then retry.");
@@ -251,6 +263,7 @@
         els.appVersion.textContent = `v${payload.version}`;
         if (!els.updatePanel?.dataset?.state) els.updateStatus.textContent = `Installed v${payload.version}`;
       }
+      state.communityLightning = payload.communityLightning === true;
     } catch { /* the connection status already reports local server failures */ }
   }
 
@@ -276,8 +289,10 @@
       state.renderTimer = null;
       clearTimeout(state.statsTimer);
       state.statsTimer = null;
+      settleCells(true);
       flushStrikes();
     } else {
+      lightningFeed.refresh();
       state.latestStrikeDirty = true;
       updateClock();
       refreshOmarchyTheme();
@@ -386,6 +401,8 @@
     state.map.on("moveend zoomend", () => {
       updateMapReadout();
       scheduleRender();
+      // Moving to another part of the world can need another satellite.
+      lightningFeed.refresh();
     });
     state.map.on("click", setMapLocation);
     // Map overlays sit above Leaflet's popup pane, so keep popups clear of them:
@@ -862,7 +879,142 @@
 
   globalThis.StormtraceDiagnostics?.start(() => ({ markers: state.strikeMarkers.size, strikes: state.strikes.size, pendingWrites: state.pendingWrites.size, paused: Number(state.monitoringPaused) }));
 
+  // ---- Satellite lightning ----
+  const lightningFeed = globalThis.StormtraceLightningFeed.create({
+    providers: satelliteProviders,
+    wanted: wantedSatellites,
+    onLightning: receiveLightning,
+    onStatus: showLightningStatus,
+    setTimer: (callback, delay) => setTimeout(callback, delay),
+    clearTimer: (id) => clearTimeout(id),
+  });
+
+  /** Those that watch what is on the map, and the saved location even when the window is hidden. */
+  function wantedSatellites() {
+    const wanted = new Set();
+    if (state.map && !document.hidden) {
+      const bounds = state.map.getBounds();
+      for (const id of core.satellitesInView({ south: bounds.getSouth(), north: bounds.getNorth(), west: bounds.getWest(), east: bounds.getEast() })) wanted.add(id);
+    }
+    if (state.userLocation) for (const id of homeSatellites()) wanted.add(id);
+    return wanted;
+  }
+
+  /** The whole alert circle, which can reach into the area of the next satellite. */
+  function homeSatellites() {
+    const { lat, lon } = state.userLocation, height = state.radiusMiles / 69, width = Math.min(180, height / Math.max(0.01, Math.cos(lat * Math.PI / 180)));
+    return core.satellitesInView({ south: lat - height, north: lat + height, west: lon - width, east: lon + width }, 4);
+  }
+
+  function showLightningStatus({ watching, failed, waiting }) {
+    if (state.monitoringPaused) return;
+    if (!watching.length) setStatus("paused", "No coverage here", "No free lightning satellite watches this area");
+    else if (failed.length === watching.length) setStatus("error", "Reconnecting", `${failed.join(" and ")} could not be reached`);
+    else if (failed.length) setStatus("error", "Degraded", `${failed.join(" and ")} could not be reached`);
+    else if (waiting.length === watching.length) setStatus("connecting", "Connecting", "Loading recent lightning…");
+    else setStatus("live", "Live", watching.join(" · "));
+  }
+
+  function receiveLightning({ provider, records, since = null, complete, first, health }) {
+    state.providerHealth[provider.id] = health;
+    if (!records.length) { scheduleStats(); return; }
+    const cells = complete ? records : core.groupFlashes(records);
+    const additions = [];
+    for (const cell of cells) {
+      const known = state.strikes.get(cell.id);
+      if (!known) additions.push(cell);
+      else if (!complete) {
+        const slot = Math.floor(cell.time / core.LIGHTNING_SLOT_MS) * core.LIGHTNING_SLOT_MS;
+        if (since !== null && slot < since) continue; // The tail of a cell that was saved whole.
+        known.flashes = cell.flashes + (since === null ? known.flashes : 0);
+        known.latest = Math.max(known.latest, cell.latest);
+        state.openCells.set(known.id, known);
+      }
+    }
+    ingestStrikes(additions, false, false);
+    for (const cell of additions) { const kept = state.strikes.get(cell.id); if (kept) state.openCells.set(kept.id, kept); }
+    // A long first batch is mostly finished cells, and the window may be closed again soon.
+    if (first || complete) settleCells();
+    countFlashes(provider.satellite, records, since);
+    globalThis.StormtraceDiagnostics?.count("received", records.length);
+    globalThis.StormtraceDiagnostics?.lightning();
+    const newest = records.reduce((best, record) => (record.latest ?? record.time) > (best.latest ?? best.time) ? record : best);
+    const newestTime = newest.latest ?? newest.time;
+    if (!state.lastStrike || newestTime >= (state.lastStrike.latest ?? state.lastStrike.time)) { state.lastStrike = normalizeStrike(newest); state.latestStrikeDirty = true; }
+    alertNearestLightning(provider.satellite, records);
+    if (!first && !complete) flashStrikes(records);
+    scheduleRender();
+    scheduleStats();
+  }
+
+  function alertNearestLightning(satellite, records) {
+    if (!state.userLocation) return;
+    const oldest = Date.now() - alertMaxAge(satellite.id);
+    let nearest = null, distance = Infinity;
+    for (const record of records) {
+      if ((record.latest ?? record.time) < oldest) continue;
+      const away = strikeDistance(record);
+      if (away < distance) { nearest = record; distance = away; }
+    }
+    if (nearest) checkProximityAlert({ ...nearest, region: describeRegion(nearest.lat, nearest.lon) });
+  }
+
+  /** Meteosat's pictures cover five minutes and arrive some minutes later, so its lightning is older when it is first seen. */
+  const alertMaxAge = (satellite) => satellite === "meteosat" ? 20 * 60 * 1000 : satellite ? 3 * 60 * 1000 : ALERT_MAX_AGE_MS;
+
+  // Flashes by satellite and moment, for the rate: a storm cell only knows its own five minutes.
+  function countFlashes(satellite, records, since) {
+    const moments = new Map();
+    for (const record of records) { const time = Math.floor((record.latest ?? record.time) / 10000) * 10000; moments.set(time, (moments.get(time) || 0) + record.flashes); }
+    const oldest = Date.now() - 30 * 60 * 1000, again = since ?? (satellite.id === "meteosat" ? Math.min(...moments.keys()) : Infinity);
+    state.flashCounts = state.flashCounts.filter((entry) => entry.time >= oldest && !(entry.satellite === satellite.id && entry.time >= again));
+    for (const [time, flashes] of moments) if (time >= oldest) state.flashCounts.push({ satellite: satellite.id, time, flashes });
+  }
+
+  /** Cells whose five minutes are over are written down once, not at every update. */
+  function settleCells(all = false) {
+    if (isDemo || !state.openCells.size) return;
+    const now = Date.now(), done = [];
+    for (const [id, cell] of state.openCells) if (all || core.cellSettled(cell, now)) { done.push(cell); state.openCells.delete(id); }
+    if (done.length && state.db) storeStrikes(done);
+  }
+
+  let archivedAt = 0;
+  /** Joins storm cells that are no longer recent into hourly ones, in memory and in the archive. */
+  function archiveOlderCells(force = false) {
+    const now = Date.now();
+    if (!force && now - archivedAt < 5 * 60 * 1000) return;
+    archivedAt = now;
+    const older = state.strikeTimeline.slice(state.strikeTimelineStart).filter((strike) => core.isRecentCell(strike) && strike.time < now - CELL_DETAIL_MS);
+    if (!older.length) return;
+    settleCells(); flushStrikes();
+    const ids = older.map((strike) => strike.id), changed = [], added = [];
+    for (const id of ids) state.strikes.delete(id);
+    for (const cell of core.mergeOlderCells(older)) {
+      const known = state.strikes.get(cell.id);
+      if (known) { known.flashes += cell.flashes; known.latest = Math.max(known.latest, cell.latest); changed.push(known); }
+      else { const kept = normalizeStrike(cell); state.strikes.set(kept.id, kept); added.push(kept); changed.push(kept); }
+    }
+    const merged = new Set(ids);
+    state.strikeTimeline = [...state.strikeTimeline.slice(state.strikeTimelineStart).filter((strike) => !merged.has(strike.id)), ...added].sort((a, b) => a.time - b.time);
+    state.strikeTimelineStart = 0;
+    if (state.db && !isDemo) try { platform.strikeStorage.replace(state.db, ids, changed); } catch { /* profile may be closing */ }
+  }
+
+  function describeLightningSource() {
+    const community = communityProvider.source;
+    $("#sourceAuthority").textContent = state.communityLightning ? community.authority : "NOAA and EUMETSAT satellites";
+    $("#sourceTerms").textContent = state.communityLightning ? "Volunteer network, for people it has allowed. Lightning alerts are off with this source." : `Contains NOAA GOES-R data and modified EUMETSAT Meteosat data ${new Date().getUTCFullYear()}. Not a safety warning.`;
+    $("#sourceTermsDetail").textContent = state.communityLightning ? community.licence.notes : "Satellites see lightning from above, inside clouds as well as to the ground, to within about 10 km. The Americas arrive in under a minute. Europe, Africa and the Middle East arrive in five-minute steps, about 5 to 15 minutes later. Most of Asia, Australia and the western Pacific have no free source.";
+  }
+
   function connectFeed() {
+    if (state.monitoringPaused) return;
+    if (state.communityLightning) connectCommunityFeed();
+    else { setStatus("connecting", "Connecting", "Loading recent lightning…"); lightningFeed.start(); }
+  }
+
+  function connectCommunityFeed() {
     if (state.monitoringPaused) return;
     clearTimeout(state.socketRetry);
     if (state.socket) {
@@ -872,45 +1024,45 @@
 
     setStatus("connecting", "Connecting", state.retryCount ? `Retry ${state.retryCount}…` : "Opening lightning stream…");
     globalThis.StormtraceDiagnostics?.count("connections");
-    liveProvider.attempted();
-    const socket = new WebSocket(liveProvider.url);
+    communityProvider.attempted();
+    const socket = new WebSocket(communityProvider.url);
     state.socket = socket;
 
     socket.onopen = () => {
       state.connectedAt = Date.now();
       state.retryCount = 0;
-      socket.send(JSON.stringify(liveProvider.subscription()));
+      socket.send(JSON.stringify(communityProvider.subscription()));
       setStatus("live", "Live", "Lightning receiver connected");
       toast("Lightning receiver ready", "Listening for worldwide strikes.");
     };
 
     socket.onmessage = (event) => {
       try {
-        const result = liveProvider.message(event.data);
+        const result = communityProvider.message(event.data);
         globalThis.StormtraceDiagnostics?.count("received", result.records.length);
         globalThis.StormtraceDiagnostics?.lightning();
-        state.providerHealth[liveProvider.id] = result.health;
+        state.providerHealth[communityProvider.id] = result.health;
         if (result.records.length) { ingestStrikes(result.records,true);setStatus(result.health.lastError?"error":"live",result.health.lastError?"Degraded":"Live",result.health.lastError?"Some lightning records were rejected":"Lightning receiver connected"); }
         else if (result.health.lastError) setStatus("error","Degraded","Some lightning data could not be read");
         else if (result.receiver) setStatus("live", "Live", `${result.receiver.viewers.toLocaleString()} viewers · receiver ${result.receiver.name}`);
       } catch (error) {
-        state.providerHealth[liveProvider.id] = { ...liveProvider.health, freshness: core.freshness(liveProvider.health) };
+        state.providerHealth[communityProvider.id] = { ...communityProvider.health, freshness: core.freshness(communityProvider.health) };
         globalThis.StormtraceDiagnostics?.count("errors");
         setStatus("error","Degraded","Lightning data could not be read · reconnect if this persists");
         console.warn("Ignored an unreadable feed message", error);
       }
     };
 
-    socket.onerror = () => { globalThis.StormtraceDiagnostics?.count("networkFailures"); liveProvider.failed(); state.providerHealth[liveProvider.id] = { ...liveProvider.health, freshness: core.freshness(liveProvider.health) }; setStatus("error", "Degraded", "Lightning receiver interrupted"); };
+    socket.onerror = () => { globalThis.StormtraceDiagnostics?.count("networkFailures"); communityProvider.failed(); state.providerHealth[communityProvider.id] = { ...communityProvider.health, freshness: core.freshness(communityProvider.health) }; setStatus("error", "Degraded", "Lightning receiver interrupted"); };
     socket.onclose = () => {
       if (state.socket !== socket || state.monitoringPaused) return;
-      if (!liveProvider.health.lastError) liveProvider.failed("unavailable");
-      state.providerHealth[liveProvider.id] = { ...liveProvider.health, freshness: core.freshness(liveProvider.health) };
+      if (!communityProvider.health.lastError) communityProvider.failed("unavailable");
+      state.providerHealth[communityProvider.id] = { ...communityProvider.health, freshness: core.freshness(communityProvider.health) };
       globalThis.StormtraceDiagnostics?.count("reconnects");
       state.retryCount += 1;
       const delay = Math.min(30000, 1200 * 2 ** Math.min(5, state.retryCount));
       setStatus("error", "Reconnecting", `Next attempt in ${Math.ceil(delay / 1000)}s`);
-      state.socketRetry = setTimeout(connectFeed, delay);
+      state.socketRetry = setTimeout(connectCommunityFeed, delay);
     };
   }
 
@@ -943,6 +1095,7 @@
       state.socket.close();
       state.socket = null;
     }
+    lightningFeed.stop();
     stopDemo();
     setStatus("paused", "Paused", "Lightning stopped · other views remain available");
     updateMonitoringButton();
@@ -1153,6 +1306,12 @@
     return longitude >= bounds.west && longitude <= bounds.east;
   }
 
+  // A storm cell starts up to an hour before its last flash, and Meteosat's pictures arrive about ten minutes late. A window
+  // is measured from the last flash, with that delay allowed for, or Europe would be empty between two pictures.
+  const WINDOW_REACH_MS = 75 * 60 * 1000;
+  const SATELLITE_DELAY = Object.fromEntries(core.LIGHTNING_SATELLITES.map(({ id, delay }) => [id, delay]));
+  const strikeIsAfter = (strike, cutoff) => strike.satellite ? strike.latest + SATELLITE_DELAY[strike.satellite] >= cutoff : strike.time >= cutoff;
+
   function selectedCutoff() {
     const minutes = state.selectedWindow === "live" ? LIVE_WINDOW_MINUTES : Number(state.selectedWindow);
     return Date.now() - minutes * 60 * 1000;
@@ -1195,15 +1354,25 @@
       west: mapBounds.getWest(),
       east: mapBounds.getEast(),
     };
-    const windowStart = timelineIndexAtOrAfter(cutoff);
+    const windowStart = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
     const timeline = state.strikeTimeline;
     const toRender = [];
-    let visibleCount = 0;
+    // Far out, many storm cells fall on the same few pixels. One dot stands for them, or busy areas would use up the limit
+    // and quieter continents would vanish.
+    const spot = 360 / (256 * 2 ** state.map.getZoom()) * 3, taken = new Set();
+    let visibleCount = 0, visiblePoints = 0;
     for (let index = timeline.length - 1; index >= windowStart; index -= 1) {
       const strike = timeline[index];
-      if (!strikeIsInBounds(strike, bounds)) continue;
-      visibleCount += 1;
-      if (toRender.length < MAX_RENDERED_STRIKES) toRender.push(strike);
+      if (!strikeIsAfter(strike, cutoff) || !strikeIsInBounds(strike, bounds)) continue;
+      visibleCount += strike.flashes || 1;
+      visiblePoints += 1;
+      if (toRender.length >= MAX_RENDERED_STRIKES) continue;
+      if (strike.satellite && strike.id !== state.selectedStrikeId) {
+        const place = Math.floor(strike.lat / spot) * 1e6 + Math.floor(strike.lon / spot);
+        if (taken.has(place)) continue;
+        taken.add(place);
+      }
+      toRender.push(strike);
     }
     toRender.reverse();
     const renderIds = new Set();
@@ -1242,7 +1411,7 @@
 
     els.visibleCount.textContent = visibleCount.toLocaleString();
     const hidden = $('#mapLightning')?.checked === false;
-    $('#renderCoverage').textContent = hidden ? 'Lightning layer hidden; counts still include retained records.' : visibleCount > MAX_RENDERED_STRIKES ? `Showing newest ${MAX_RENDERED_STRIKES.toLocaleString()} of ${visibleCount.toLocaleString()} records in this area.` : `${visibleCount.toLocaleString()} points shown.`;
+    $('#renderCoverage').textContent = hidden ? 'Lightning layer hidden; counts still include retained records.' : toRender.length >= MAX_RENDERED_STRIKES && visiblePoints > MAX_RENDERED_STRIKES ? `Showing the newest ${MAX_RENDERED_STRIKES.toLocaleString()} of ${visiblePoints.toLocaleString()} points in this area.` : visiblePoints > toRender.length ? `${toRender.length.toLocaleString()} points shown. Zoom in for more detail.` : `${visiblePoints.toLocaleString()} points shown.`;
     els.visibleWindow.textContent = `${WINDOW_LABELS[state.selectedWindow]} · map view`;
     if (state.latestStrikeDirty) {
       updateLatestStrike();
@@ -1252,7 +1421,7 @@
 
   function createStrikeMarker(strike, now, longitude = strike.lon) {
     const ageBand = strikeAgeBand(strike, now);
-    const { radius, ...style } = strikePresentationForBand(ageBand);
+    const { radius, ...style } = strikePresentationForBand(ageBand, strikeSize(strike));
     const marker = L.circleMarker([strike.lat, longitude], {
       ...style,
       radius,
@@ -1305,24 +1474,29 @@
       })
       .addTo(state.strikeLayer);
 
-    marker.stormtraceVisual = `${state.paletteVersion}:${ageBand}:false:false`;
+    marker.stormtraceVisual = `${state.paletteVersion}:${ageBand}:${strikeSize(strike)}:false:false`;
     return marker;
   }
 
   function strikeAgeBand(strike, now) {
-    const ageMinutes = (now - strike.time) / 60000;
+    const ageMinutes = (now - (strike.latest ?? strike.time)) / 60000;
     return ageMinutes < 5 ? 0 : ageMinutes < 60 ? 1 : 2;
   }
 
-  function strikePresentationForBand(ageBand) {
-    const age = state.strikeAge;
+  /** Busier storm cells are drawn larger, in five steps. */
+  function strikeSize(strike) {
+    return strike.flashes > 1 ? Math.min(4, Math.floor(Math.log2(strike.flashes) / 1.5)) : 0;
+  }
+
+  function strikePresentationForBand(ageBand, size = 0) {
+    const age = state.strikeAge, extra = size * 0.8;
     if (ageBand === 0) {
-      return { color: age.stroke, fillColor: age.now, radius: 4.8, opacity: 0.9, fillOpacity: 0.92 };
+      return { color: age.stroke, fillColor: age.now, radius: 4.8 + extra, opacity: 0.9, fillOpacity: 0.92 };
     }
     if (ageBand === 1) {
-      return { color: age.stroke, fillColor: age.recent, radius: 4.1, opacity: 0.75, fillOpacity: 0.82 };
+      return { color: age.stroke, fillColor: age.recent, radius: 4.1 + extra, opacity: 0.75, fillOpacity: 0.82 };
     }
-    return { color: age.stroke, fillColor: age.old, radius: 3.6, opacity: 0.55, fillOpacity: 0.66 };
+    return { color: age.stroke, fillColor: age.old, radius: 3.6 + extra, opacity: 0.55, fillOpacity: 0.66 };
   }
 
   function updateStrikeMarkerVisual(marker, strike, now = Date.now()) {
@@ -1330,10 +1504,10 @@
     const selected = state.selectedStrikeId === strike.id;
     const hovered = state.hoveredStrikeId === strike.id;
     const ageBand = strikeAgeBand(strike, now);
-    const signature = `${state.paletteVersion}:${ageBand}:${selected}:${hovered}`;
+    const signature = `${state.paletteVersion}:${ageBand}:${strikeSize(strike)}:${selected}:${hovered}`;
     if (marker.stormtraceVisual === signature) return;
     marker.stormtraceVisual = signature;
-    const { radius, ...style } = strikePresentationForBand(ageBand);
+    const { radius, ...style } = strikePresentationForBand(ageBand, strikeSize(strike));
     marker.setStyle({
       ...style,
       opacity: selected ? 1 : style.opacity,
@@ -1344,27 +1518,35 @@
   }
 
   function strikePopup(strike) {
-    const age = relativeAge(strike.time);
-    const deviation = strike.deviation > 0 ? `${Math.round(strike.deviation).toLocaleString()} m` : "Not reported";
+    const age = relativeAge(strike.latest ?? strike.time);
+    const source = strike.provenance ? core.getSource(strike.provenance.provider) : null;
+    const deviation = strike.satellite ? "Within about 10 km" : strike.deviation > 0 ? `${Math.round(strike.deviation).toLocaleString()} m` : "Not reported";
     const polarity = strike.polarity > 0 ? "Positive" : strike.polarity < 0 ? "Negative" : "Unknown";
     const distance = `<div class="strike-detail" data-strike-distance-row${state.userLocation?'':' hidden'}><span>Distance</span><strong data-strike-distance>${state.userLocation?formatMiles(strikeDistance(strike)):''}</strong></div>`;
     return `<div class="strike-popup-content">
-      <div class="strike-popup-heading"><span class="strike-popup-icon">ϟ</span><div><strong>LIGHTNING STRIKE</strong><span>${escapeHtml(strike.region)}</span></div></div>
-      <div class="strike-detail"><span>Detected</span><strong data-strike-age>${age}</strong></div>
-      <div class="strike-detail"><span>Time</span><strong>${formatStrikeTime(strike.time)}</strong></div>
+      <div class="strike-popup-heading"><span class="strike-popup-icon">ϟ</span><div><strong>${strike.satellite ? "LIGHTNING" : "LIGHTNING STRIKE"}</strong><span>${escapeHtml(strike.region)}</span></div></div>
+      ${strike.satellite ? `<div class="strike-detail"><span>Flashes</span><strong data-strike-flashes>${flashText(strike)}</strong></div>` : ""}
+      <div class="strike-detail"><span>${strike.satellite ? "Last seen" : "Detected"}</span><strong data-strike-age>${age}</strong></div>
+      <div class="strike-detail"><span>Time</span><strong>${strikeTimeRange(strike)}</strong></div>
       <div class="strike-detail"><span>Coordinates</span><strong>${formatCoordinates(strike.lat, strike.lon)}</strong></div>
       <div class="strike-detail"><span>Location uncertainty</span><strong>${deviation}</strong></div>
-      <div class="strike-detail"><span>Polarity</span><strong>${polarity}</strong></div>
+      ${strike.satellite ? "" : `<div class="strike-detail"><span>Polarity</span><strong>${polarity}</strong></div>`}
       ${distance}
       <div class="strike-detail"><span>Source</span><strong>${escapeHtml(strike.provenance?.sourceAuthority || 'Original source metadata unavailable')}</strong></div>
       <p class="flood-map-note">Detection location and uncertainty are source estimates; this is not an official safety warning.</p>
-      <a class="flood-map-link" href="${escapeHtml(strike.provenance?.sourceUrl || liveProvider.source.homepage)}" target="_blank" rel="noopener noreferrer">Official network information ↗</a>
+      <a class="flood-map-link" href="${escapeHtml(strike.provenance?.sourceUrl || source?.homepage || communityProvider.source.homepage)}" target="_blank" rel="noopener noreferrer">About this source ↗</a>
       <button type="button" data-close-popup class="mini-button">Close</button>
     </div>`;
   }
 
+  const flashText = (strike) => `${strike.satellite === "meteosat" ? "At least " : ""}${strike.flashes.toLocaleString()}`;
+
+  function strikeTimeRange(strike) {
+    return strike.satellite && strike.latest - strike.time > 60000 ? `${formatStrikeTime(strike.time)} to ${UI.time(strike.latest)}` : formatStrikeTime(strike.time);
+  }
+
   function strikeTooltip(strike) {
-    return `<div class="strike-tooltip-content"><strong>ϟ ${escapeHtml(strike.region)}</strong><span>${relativeAge(strike.time)} · ${formatCoordinates(strike.lat, strike.lon)}</span></div>`;
+    return `<div class="strike-tooltip-content"><strong>ϟ ${escapeHtml(strike.region)}</strong><span>${strike.satellite ? `${strike.flashes.toLocaleString()} ${strike.flashes === 1 ? "flash" : "flashes"} · ` : ""}${relativeAge(strike.latest ?? strike.time)} · ${formatCoordinates(strike.lat, strike.lon)}</span></div>`;
   }
 
   function formatStrikeTime(time) {
@@ -1372,13 +1554,7 @@
   }
 
   function updateRate(start) {
-    const now = Date.now();
-    const recentCutoff = now - 5 * 60 * 1000;
-    const previousCutoff = now - 10 * 60 * 1000;
-    const recentStart = Math.max(start, timelineIndexAtOrAfter(recentCutoff));
-    const previousStart = Math.max(start, timelineIndexAtOrAfter(previousCutoff));
-    const recent = state.strikeTimeline.length - recentStart;
-    const previous = recentStart - previousStart;
+    const { recent, previous } = state.flashCounts.length ? satelliteRate() : timelineRate(start);
     const rate = Math.round(recent / 5);
     els.globalRate.textContent = rate.toLocaleString();
     if (!previous) {
@@ -1390,6 +1566,23 @@
     }
   }
 
+  /** Each satellite is measured to its own newest data, so a slower one does not look quiet. */
+  function satelliteRate() {
+    const span = 5 * 60 * 1000, wanted = wantedSatellites(), newest = new Map();
+    for (const { satellite, time } of state.flashCounts) if (wanted.has(satellite) && time > (newest.get(satellite) ?? 0)) newest.set(satellite, time);
+    let recent = 0, previous = 0;
+    for (const { satellite, time, flashes } of state.flashCounts) {
+      const age = (newest.get(satellite) ?? NaN) - time;
+      if (age < span) recent += flashes; else if (age < 2 * span) previous += flashes;
+    }
+    return { recent, previous };
+  }
+
+  function timelineRate(start) {
+    const now = Date.now(), recentStart = Math.max(start, timelineIndexAtOrAfter(now - 5 * 60 * 1000)), previousStart = Math.max(start, timelineIndexAtOrAfter(now - 10 * 60 * 1000));
+    return { recent: state.strikeTimeline.length - recentStart, previous: recentStart - previousStart };
+  }
+
   function updateHotspots(strikes, start) {
     const now = Date.now();
     const cutoff = now - 60 * 60 * 1000;
@@ -1397,13 +1590,15 @@
     const groups = new Map();
     for (let index = strikes.length - 1; index >= start; index -= 1) {
       const strike = strikes[index];
-      if (strike.time < cutoff) break;
+      if (strike.time < cutoff - WINDOW_REACH_MS) break;
+      if (!strikeIsAfter(strike, cutoff)) continue;
       const name = strike.region;
       const current = groups.get(name) || { name, count: 0, recent: 0, latTotal: 0, lonTotal: 0 };
-      current.count += 1;
-      if (strike.time > recentCutoff) current.recent += 1;
-      current.latTotal += strike.lat;
-      current.lonTotal += strike.lon;
+      const flashes = strike.flashes || 1;
+      current.count += flashes;
+      if ((strike.latest ?? strike.time) > recentCutoff) current.recent += flashes;
+      current.latTotal += strike.lat * flashes;
+      current.lonTotal += strike.lon * flashes;
       groups.set(name, current);
     }
 
@@ -1419,7 +1614,7 @@
     state.hotspotSignature = signature;
 
     if (!state.hotspots.length) {
-      els.hotspotList.innerHTML = '<div class="empty-state">Waiting for enough strikes to identify active cells…</div>';
+      els.hotspotList.innerHTML = '<div class="empty-state">Waiting for enough lightning to find active areas…</div>';
       els.hotspotFocus.disabled = true;
       return;
     }
@@ -1430,7 +1625,7 @@
       <div class="hotspot-row" data-index="${index}" role="button" tabindex="0">
         <span class="hotspot-rank">${String(index + 1).padStart(2, "0")}</span>
         <div class="hotspot-main">
-          <div class="hotspot-name-row"><span class="hotspot-name">${escapeHtml(hotspot.name)}</span><span class="hotspot-count">${hotspot.count.toLocaleString()} strikes</span></div>
+          <div class="hotspot-name-row"><span class="hotspot-name">${escapeHtml(hotspot.name)}</span><span class="hotspot-count">${hotspot.count.toLocaleString()} flashes</span></div>
           <div class="hotspot-bar"><i style="width:${Math.max(8, (hotspot.count / max) * 100)}%"></i></div>
         </div>
         <span class="hotspot-trend">+${hotspot.recent}</span>
@@ -1456,14 +1651,14 @@
   function updateLatestStrike() {
     if (document.hidden || !state.lastStrike) return;
     els.latestLocation.textContent = `${state.lastStrike.region} · ${formatCoordinates(state.lastStrike.lat, state.lastStrike.lon)}`;
-    els.latestAge.dataset.time = String(state.lastStrike.time);
-    els.latestAge.textContent = relativeAge(state.lastStrike.time);
+    els.latestAge.dataset.time = String(state.lastStrike.latest ?? state.lastStrike.time);
+    els.latestAge.textContent = relativeAge(state.lastStrike.latest ?? state.lastStrike.time);
     if (state.userLocation) {
       const distance = strikeDistance(state.lastStrike);
       els.latestDistance.textContent = `${formatMiles(distance)} from your location`;
     } else {
       els.latestDistance.textContent = state.lastStrike.deviation > 0
-        ? `Location uncertainty ${Math.round(state.lastStrike.deviation).toLocaleString()} m`
+        ? (state.lastStrike.satellite ? "Accurate to about 10 km" : `Location uncertainty ${Math.round(state.lastStrike.deviation).toLocaleString()} m`)
         : "Location uncertainty not reported";
     }
   }
@@ -1473,7 +1668,7 @@
     updateOpenStrikeDetails(state.selectedStrikeId);
     if (state.hoveredStrikeId !== state.selectedStrikeId) updateOpenStrikeDetails(state.hoveredStrikeId);
     UI.refreshPopupHealth();
-    if (state.lastStrike) els.latestAge.textContent = relativeAge(state.lastStrike.time);
+    if (state.lastStrike) els.latestAge.textContent = relativeAge(state.lastStrike.latest ?? state.lastStrike.time);
   }
 
   function updateOpenStrikeDetails(id) {
@@ -1484,7 +1679,7 @@
     if (marker.isTooltipOpen()) marker.setTooltipContent(() => strikeTooltip(strike));
     if (marker.isPopupOpen()) {
       const node=marker.getPopup?.().getElement?.(),age=node?.querySelector('[data-strike-age]');
-      if(age){age.textContent=relativeAge(strike.time);const distance=node.querySelector('[data-strike-distance]'),row=node.querySelector('[data-strike-distance-row]');if(row)row.hidden=!state.userLocation;if(distance&&state.userLocation)distance.textContent=formatMiles(strikeDistance(strike));}
+      if(age){age.textContent=relativeAge(strike.latest ?? strike.time);const flashes=node.querySelector('[data-strike-flashes]');if(flashes&&strike.satellite)flashes.textContent=flashText(strike);const distance=node.querySelector('[data-strike-distance]'),row=node.querySelector('[data-strike-distance-row]');if(row)row.hidden=!state.userLocation;if(distance&&state.userLocation)distance.textContent=formatMiles(strikeDistance(strike));}
       else marker.setPopupContent(() => strikePopup(strike));
     }
   }
@@ -1513,7 +1708,7 @@
   function syncLegend() {
     const selected = state.selectedWindow;
     const recent = $("#legendRecent")?.querySelector?.("span"), old = $("#legendOld");
-    if (recent) recent.textContent = selected === "live" ? "5–15 min" : "5–60 min";
+    if (recent) recent.textContent = selected === "live" ? "Over 5 min" : "5–60 min";
     if (old) {
       old.hidden = selected === "live" || selected === "60";
       const label = old.querySelector?.("span"); if (label) label.textContent = selected === "360" ? "1–6 hr" : "1–24 hr";
@@ -1628,11 +1823,17 @@
     return locationRequest;
   }
 
+  /** Whether lightning near the saved location can raise an alert at all. */
+  function lightningIsWatchedHere() {
+    if (state.communityLightning) return false;
+    return !state.userLocation || homeSatellites().size > 0;
+  }
+
   function updateLocationUI() {
     if (!state.userLocation) return;
     els.locationState.innerHTML = `
       <span class="target-icon">⌾</span>
-      <div><strong>${formatCoordinates(state.userLocation.lat, state.userLocation.lon)}</strong><span>${state.userLocation.source === "manual" ? "Chosen manually" : `Automatic · uncertainty ±${formatMiles(state.userLocation.accuracy / 1609.344)}`} · ${state.radiusMiles}-mile alert radius</span></div>`;
+      <div><strong>${formatCoordinates(state.userLocation.lat, state.userLocation.lon)}</strong><span>${state.userLocation.source === "manual" ? "Chosen manually" : `Automatic · uncertainty ±${formatMiles(state.userLocation.accuracy / 1609.344)}`} · ${state.radiusMiles}-mile alert radius${lightningIsWatchedHere() || isDemo ? "" : state.communityLightning ? " · no lightning alerts with this source" : " · no free lightning satellite watches this place"}</span></div>`;
     els.enableLocationButton.disabled = false;
   }
 
@@ -1686,7 +1887,7 @@
   function updateNotificationUI() {
     els.notificationToggle.checked = state.notificationsEnabled;
     const permission = platform.notificationAdapter.permission();
-    if (els.notificationState) els.notificationState.textContent = permission === "denied" ? "Blocked by the system" : state.notificationsEnabled ? `On · within ${state.radiusMiles} mi` : "Off";
+    if (els.notificationState) els.notificationState.textContent = permission === "denied" ? "Blocked by the system" : !state.notificationsEnabled ? "Off" : lightningIsWatchedHere() ? `On · within ${state.radiusMiles} mi` : "On · not for lightning";
     if (permission === "denied") {
       els.permissionNote.textContent = "Desktop notifications are blocked. Location stays on this device.";
     } else if (state.notificationsEnabled) {
@@ -1713,13 +1914,19 @@
     }
     const cutoff = Date.now() - 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
-    const start = timelineIndexAtOrAfter(cutoff);
+    const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
     let nearbyCount = 0;
     let closestDistance = Infinity;
     for (let index = start; index < timeline.length; index += 1) {
       const strike = timeline[index];
+      if (!strikeIsAfter(strike, cutoff)) continue;
       const distance = strikeDistance(strike);
-      if (distance <= state.radiusMiles) { nearbyCount += 1; if (strike.time > state.lastNearbyStrikeAt) state.lastNearbyStrikeAt = strike.time; }
+      if (distance <= state.radiusMiles) {
+        nearbyCount += strike.flashes || 1;
+        // The volunteer network does not allow warnings from its data. Meteosat's lightning is older when it arrives.
+        const seen = strike.provenance?.provider === communityProvider.id ? 0 : (strike.latest ?? strike.time) + (SATELLITE_DELAY[strike.satellite] ?? 0);
+        if (seen > state.lastNearbyStrikeAt) state.lastNearbyStrikeAt = seen;
+      }
       if (distance < closestDistance) closestDistance = distance;
     }
     els.nearbyCount.textContent = nearbyCount.toLocaleString();
@@ -1759,7 +1966,7 @@
       const parts = Object.entries(alertState.status).map(([kind, status]) => {
         const count = alertState.matches.filter((m) => m.kind === kind).length;
         if (status.error && !status.checkedAt) return `${HAZARD_LABELS[kind]}: check failed, retrying`;
-        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : "none affecting you"}${status.error ? " (last check failed)" : ""}`;
+        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.error ? " (last check failed)" : ""}`;
       });
       const checked = Math.max(0, ...Object.values(alertState.status).map((s) => s.checkedAt || 0));
       node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}`;
@@ -1786,14 +1993,15 @@
 
   function checkProximityAlert(strike) {
     if (!state.notificationsEnabled || !state.userLocation || platform.notificationAdapter.permission() !== "granted") return;
-    const age=Date.now()-strike.time;
-    if (!Number.isFinite(strike.time) || age < -ALERT_CLOCK_SKEW_MS || age > ALERT_MAX_AGE_MS || !Number.isFinite(strike.provenance?.observedAt) || strike.provenance.transformations?.includes('time-inferred-from-fetch')) return;
+    if (strike.provenance?.provider === communityProvider.id) return;
+    const age=Date.now()-(strike.latest ?? strike.time);
+    if (!Number.isFinite(strike.time) || age < -ALERT_CLOCK_SKEW_MS || age > alertMaxAge(strike.satellite) || !Number.isFinite(strike.provenance?.observedAt) || strike.provenance.transformations?.includes('time-inferred-from-fetch')) return;
     if (Date.now() - state.lastAlertAt < ALERT_COOLDOWN_MS) return;
     const distance = strikeDistance(strike);
     if (distance > state.radiusMiles) return;
     state.lastAlertAt = Date.now();
     const notification = platform.notificationAdapter.show({ title: "Lightning inside your alert radius",
-      body: `${formatMiles(distance)} away · ${strike.region} · detected ${relativeAge(strike.time)}`,
+      body: `${strike.satellite ? "About " : ""}${formatMiles(distance)} away · ${strike.region} · ${strike.satellite === "meteosat" ? "seen" : "detected"} ${relativeAge(strike.latest ?? strike.time)}`,
       icon: "/icon.svg",
       tag: "stormtrace-nearby",
     });
@@ -1957,8 +2165,15 @@
     if (!state.db) return;
     const records = await platform.strikeStorage.load(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
     state.loadedHistoryCount = records.length;
+    // Thousands of cells come from the same file; they share one copy of its details, as they did when they arrived.
+    const origins = new Map();
+    for (const record of records) if (record.satellite && record.provenance) {
+      const key = `${record.provenance.provider}:${record.provenance.upstreamId}:${record.provenance.fetchedAt}`;
+      if (origins.has(key)) record.provenance = origins.get(key); else origins.set(key, record.provenance);
+    }
     ingestStrikes(records, false, false);
-    els.historyState.textContent = records.length ? `${records.length.toLocaleString()} cached strikes` : "Building from this session";
+    archiveOlderCells(true);
+    els.historyState.textContent = records.length ? `${records.length.toLocaleString()} saved points` : "Building from this session";
   }
 
   function storeStrikes(strikes) {
@@ -2018,7 +2233,7 @@
       if (!response.ok) return;
       if (payload.configured && Array.isArray(payload.flashes)) {
         ingestStrikes(core.normalizeBackfillResponse(payload), false, true);
-        els.historyState.textContent = `${payload.flashes.length.toLocaleString()} provider strikes`;
+        els.historyState.textContent = `${payload.flashes.length.toLocaleString()} points from your history provider`;
       }
     } catch { state.providerHealth["lightning-history"] = { lastError: { code: "network" }, freshness: "provider_error" }; }
   }

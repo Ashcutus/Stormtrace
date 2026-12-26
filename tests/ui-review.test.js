@@ -10,7 +10,7 @@ const UI=globalThis.StormtraceUI;
 
 test('nearby lightning requires a recent trustworthy source time and does not consume cooldown for stale/future/inferred packets',()=>{
  const a=loadApp({notificationPermission:'granted'});a.state.userLocation={lat:0,lon:0,accuracy:0};a.state.notificationsEnabled=true;
- const origin=time=>({provider:'lightningmaps',sourceAuthority:'test',observedAt:time,transformations:[]});
+ const origin=time=>({provider:'goes-glm',sourceAuthority:'test',observedAt:time,transformations:[]});
  for(const [time,provenance] of [[a.now()-3600000,origin(a.now()-3600000)],[a.now()+31000,origin(a.now()+31000)],[a.now(),null],[a.now(),{...origin(null),transformations:['time-inferred-from-fetch']}]] )a.checkProximityAlert({lat:0,lon:0,region:'Test',time,provenance});
  assert.equal(a.notifications.length,0);assert.equal(a.state.lastAlertAt,0);
  a.checkProximityAlert({lat:0,lon:0,region:'Test',time:a.now()-60000,provenance:origin(a.now()-60000)});assert.equal(a.notifications.length,1);assert.match(a.notifications[0].body,/detected 1m ago/);
@@ -35,12 +35,12 @@ test('late search completion cannot overwrite newer results and out-of-range coo
  await a.runSearch('100,200');assert.equal(pending.length,2);assert.match(a.elements.get('#searchStatus').textContent,/out of range/);
 });
 test('malformed feed messages show degraded health and save failure remains persistent until successful retry',()=>{
- let broken=true;const a=loadApp({storage:{getItem:()=>null,setItem(){if(broken)throw new Error('quota');}}});a.connectFeed();a.sockets[0].onopen();a.sockets[0].onmessage({data:'invalid JSON'});assert.equal(a.els.statusLabel.textContent,'Degraded');
+ let broken=true;const a=loadApp({storage:{getItem:()=>null,setItem(){if(broken)throw new Error('quota');}}});a.state.communityLightning=true;a.connectFeed();a.sockets[0].onopen();a.sockets[0].onmessage({data:'invalid JSON'});assert.equal(a.els.statusLabel.textContent,'Degraded');
  assert.equal(a.saveSettings(),false);assert.equal(a.elements.get('#settingsSaveStatus').hidden,false);broken=false;assert.equal(a.saveSettings(),true);assert.equal(a.elements.get('#settingsSaveStatus').hidden,true);
 });
 test('render coverage discloses capped points and hidden layers while preserving record counts',()=>{
- const a=loadApp();a.ingestStrikes(Array.from({length:4001},(_,i)=>({id:'test-'+i,lat:0,lon:0,time:a.now()})),false,false);a.render();assert.equal(a.markers.size,4000);assert.match(a.elements.get('#renderCoverage').textContent,/4,000 of 4,001/);
- a.elements.get('#mapLightning').checked=false;a.render();assert.match(a.elements.get('#renderCoverage').textContent,/hidden/);assert.equal(a.els.visibleCount.textContent,'4,001');
+ const a=loadApp();a.ingestStrikes(Array.from({length:6001},(_,i)=>({id:'test-'+i,lat:0,lon:0,time:a.now()})),false,false);a.render();assert.equal(a.markers.size,6000);assert.match(a.elements.get('#renderCoverage').textContent,/6,000 of 6,001/);
+ a.elements.get('#mapLightning').checked=false;a.render();assert.match(a.elements.get('#renderCoverage').textContent,/hidden/);assert.equal(a.els.visibleCount.textContent,'6,001');
 });
 // A small DOM implementation exercises actual node moves and focus/disclosure restoration.
 class Node {

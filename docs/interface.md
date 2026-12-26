@@ -3,7 +3,7 @@
 Stormtrace combines a continuously connected lightning viewer with optional on-demand hazard information. The layout has four parts:
 
 - **Toolbar**: place search, the **Hazards** buttons, the **Lightning window** (Live, 1h, 6h, 24h) and **Set location**.
-- **Map**: **Layers** (top left), the strike-age legend, zoom controls, the latest-strike strip and notifications.
+- **Map**: **Layers** (top left), the lightning-age legend, zoom controls, the latest-lightning strip and notifications.
 - **Sidebar**: the radar panel (when radar is on), **Lightning activity** (counts and hotspots), **Alerts near you** (location, alert radius, desktop alerts and hazard alerts), and lightning source details.
 - **Footer**: the visible region and centre coordinates, common shortcuts and the clock.
 
@@ -11,15 +11,15 @@ On narrow windows, **Map** and **Lightning & location** tabs switch between the 
 
 ## Alerts near you
 
-Desktop alerts cover nearby lightning plus any hazards ticked under **Also alert me about**: amber and red Met Office warning areas that contain your location (from the public map service, no key), England flood warnings (levels 1 and 2) whose published area contains your location, and earthquakes from the past day at or above a chosen magnitude within a chosen distance. Ticked hazards are checked every ten minutes while Stormtrace is open, from the same normalized sources as the views. Each source revision notifies once, remembered across restarts; a failed check keeps the last known result and says so. If Desktop alerts are off, alerts appear in the window only. Opening a hazard view alone does not enable alerts.
+Desktop alerts cover nearby lightning plus any hazards ticked under **Also alert me about**: amber and red Met Office warning areas that contain your location (from the public map service, no key), England flood warnings (levels 1 and 2) whose published area contains your location, and earthquakes from the past day at or above a chosen magnitude within a chosen distance. Ticked hazards are checked every ten minutes while Stormtrace is running, also when its window is hidden, from the same normalized sources as the views. Each source revision notifies once, remembered across restarts; a failed check keeps the last known result and says so. If Desktop alerts are off, alerts appear in the window only. Opening a hazard view alone does not enable alerts.
 
-The Omarchy bar icon mirrors the most urgent current alert: a bolt while lightning is inside your radius (any strike in the last ten minutes), an alert symbol while a ticked hazard affects you, the storm cloud otherwise, and a dimmed icon when Stormtrace is not running. The window reports this to the local server, which shares it through `/api/health` and lets it expire after five minutes without an update.
+The Omarchy bar icon mirrors the most urgent current alert: a bolt while lightning is inside your radius (any seen in the last ten minutes, or twenty for Meteosat's later pictures), an alert symbol while a ticked hazard affects you, the storm cloud otherwise, and a dimmed icon when Stormtrace is not running. The window reports this to the local server, which shares it through `/api/health` and lets it expire after five minutes without an update.
 
 A new install shows a short welcome with Locate me, Pick on map and Explore first. Existing settings mean it never appears.
 
 ## Layers and selected events
 
-**Layers** is the single control for everything drawn on the main map: lightning strikes, radar, England flood warning areas and past-day earthquakes. Its closed summary names the layers that are on. The toolbar **Radar** button is a shortcut to the same radar layer; turning radar on from it moves keyboard focus to the radar panel. Turning radar on opens its source, timeline and legend in the sidebar; **Turn off radar** there, or the Layers checkbox, removes it. Hiding lightning strikes keeps collection, statistics and alerts running.
+**Layers** is the single control for everything drawn on the main map: lightning, radar, England flood warning areas and past-day earthquakes. Its closed summary names the layers that are on. The toolbar **Radar** button is a shortcut to the same radar layer; turning radar on from it moves keyboard focus to the radar panel. Turning radar on opens its source, timeline and legend in the sidebar; **Turn off radar** there, or the Layers checkbox, removes it. Hiding lightning strikes keeps collection, statistics and alerts running.
 
 **Show on map** in the Floods, Earthquakes and Cyclones lists closes the list and highlights one event on the main map. If the Earthquakes layer already shows that earthquake, its existing point opens instead of a second marker. The highlighted event appears as **Selected** in Layers, with **Clear** to remove it. Selecting another event replaces it. Weather warning areas stay on their own **Weather warning map**, which has **Back to warnings list**.
 

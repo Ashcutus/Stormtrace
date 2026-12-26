@@ -11,7 +11,9 @@
     const lat = Number(raw.lat), lon = Number(raw.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(time) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
     const id = String(raw.id ?? `${time}:${lat.toFixed(5)}:${lon.toFixed(5)}`);
-    return { id, time, lat, lon, deviation: Number(raw.dev || raw.mds || raw.deviation || 0), polarity: Number(raw.pol || raw.polarity || 0), ...(raw.provenance ? { provenance: raw.provenance } : {}) };
+    return { id, time, lat, lon, deviation: Number(raw.dev || raw.mds || raw.deviation || 0), polarity: Number(raw.pol || raw.polarity || 0), ...(raw.provenance ? { provenance: raw.provenance } : {}),
+      // A storm cell seen by a satellite: how many flashes, the last of them, and which satellite.
+      ...(raw.satellite && raw.flashes > 0 ? { satellite: String(raw.satellite), flashes: Number(raw.flashes), latest: Math.max(time, Number(raw.latest) || 0) } : {}) };
   }
   function normalizeHistoryFlashes(input) {
     if (!Array.isArray(input)) return [];
@@ -24,7 +26,7 @@
   function withOrigin(strike, source, fetchedAt, upstreamId) { return { ...strike, provenance: C.provenance(source, { fetchedAt, upstreamId, observedAt: strike.time, transformations: ["lightning-normalization-v1"] }) }; }
   function lightningEvent(strike) {
     const origin = strike.provenance;
-    if (!origin) return null; // Legacy cached records have no invented source/fetch timestamps.
+    if (!origin || strike.satellite) return null; // Storm cells change while they are recent and have an archive of their own. Legacy cached records have no invented source/fetch timestamps.
     return C.event({ id: strike.id, kind: "lightning", provider: origin.provider, sourceAuthority: origin.sourceAuthority, observedAt: strike.time, geometry: { type: "Point", coordinates: [strike.lon, strike.lat] }, provenance: origin, domainPayload: { polarity: strike.polarity || 0, deviation: strike.deviation || 0 } });
   }
   class LightningMapsProvider {
