@@ -15,6 +15,8 @@ Desktop alerts cover nearby lightning plus any hazards ticked under **Also alert
 
 The Omarchy bar icon mirrors the most urgent current alert: a bolt while lightning is inside your radius (any seen in the last ten minutes, or twenty for Meteosat's later pictures), an alert symbol while a ticked hazard affects you, the storm cloud otherwise, and a dimmed icon when Stormtrace is not running. The window reports this to the local server, which shares it through `/api/health` and lets it expire after five minutes without an update.
 
+**Keep watching when closed** is off by default, so closing the window stops Stormtrace. Switched on, closing hides the window and everything else carries on: downloads, history, alerts and the bar icon. The first time this happens a notification says so. The bar icon, the app launcher or a notification brings the window back at the size it had. **Exit** and `Ctrl+Q` always stop everything. The switch appears only in the desktop window, not when the page is opened in a browser.
+
 A new install shows a short welcome with Locate me, Pick on map and Explore first. Existing settings mean it never appears.
 
 ## Layers and selected events

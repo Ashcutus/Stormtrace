@@ -155,6 +155,7 @@
     selectedWindow: persisted.window || "live",
     radiusMiles: persisted.radiusMiles || 20,
     notificationsEnabled: Boolean(persisted.notificationsEnabled),
+    keepWatching: persisted.keepWatching === true,
     userLocation: validLocation({ latitude: persisted.userLocation?.lat,
       longitude: persisted.userLocation?.lon, accuracy: persisted.userLocation?.accuracy })
       ? persisted.userLocation : null,
@@ -479,6 +480,10 @@
       if (state.hazardAlerts[key] != null) select.value = String(state.hazardAlerts[key]);
       select.addEventListener("change", () => { state.hazardAlerts = globalThis.StormtraceHazardAlerts?.readSettings({ ...state.hazardAlerts, [key]: Number(select.value) }) || state.hazardAlerts; saveSettings(); hazardAlerts?.check(); });
     }
+    const keepWatching = $("#keepWatchingToggle");
+    keepWatching.checked = state.keepWatching;
+    keepWatching.addEventListener("change", () => { state.keepWatching = keepWatching.checked; saveSettings(); shareKeepWatching(); });
+    shareKeepWatching();
     els.exitButton.addEventListener("click", () => {
       els.exitButton.disabled = true;
       postNativeAction("quit");
@@ -1051,6 +1056,11 @@
     els.monitorButton.title = paused ? "Resume lightning (P)" : "Pause lightning (P)";
     els.monitorButton.querySelector(".monitor-pause-icon").toggleAttribute("hidden", paused);
     els.monitorButton.querySelector(".monitor-play-icon").toggleAttribute("hidden", !paused);
+  }
+
+  /** Tells the window what closing it should do. */
+  function shareKeepWatching() {
+    postNativeAction(state.keepWatching ? "keep-watching:on" : "keep-watching:off");
   }
 
   function postNativeAction(action) {
@@ -2072,6 +2082,7 @@
   function saveSettings() {
     const saved=writeSettings({
       window: state.selectedWindow,
+      keepWatching: state.keepWatching,
       radiusMiles: state.radiusMiles,
       notificationsEnabled: state.notificationsEnabled,
       userLocation: state.userLocation,

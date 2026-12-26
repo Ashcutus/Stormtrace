@@ -49,6 +49,8 @@ class StormtraceApplication(Gtk.Application):
         self.exit_timeout_id = 0
         self.stop_process: Gio.Subprocess | None = None
         self.layout_attempts = 0
+        self.keep_watching = False
+        self.restore_size: tuple[int, int] | None = None
 
     def do_startup(self) -> None:
         Gtk.Application.do_startup(self)
@@ -69,6 +71,11 @@ class StormtraceApplication(Gtk.Application):
 
     def do_activate(self) -> None:
         if self.window is not None:
+            if not self.window.get_visible():
+                # Hyprland sees a shown window as a new one, so place it again, at the size it had.
+                self.window.show()
+                self.layout_attempts = 0
+                GLib.timeout_add(120, self._apply_omarchy_window_layout)
             self.window.present()
             return
 
@@ -98,6 +105,7 @@ class StormtraceApplication(Gtk.Application):
         self.web_view.connect("show-notification", self._on_show_notification)
         self.web_view.connect("decide-policy", self._on_decide_policy)
         self.web_view.connect("load-changed", self._on_load_changed)
+        self.web_view.connect("web-process-terminated", self._on_page_terminated)
 
         self.window = Gtk.ApplicationWindow(application=self)
         self.window.set_title(APP_NAME)
@@ -128,9 +136,35 @@ class StormtraceApplication(Gtk.Application):
         self.window = None
         self.web_view = None
 
-    def _on_delete_event(self, _window: Gtk.Window, _event: Gdk.Event) -> bool:
-        self._begin_exit()
+    def _on_delete_event(self, window: Gtk.Window, _event: Gdk.Event) -> bool:
+        if not self.keep_watching or self.is_exiting:
+            self._begin_exit()
+            return True
+        if self.is_fullscreen:
+            window.unfullscreen()
+        else:
+            self.restore_size = tuple(window.get_size())
+        window.hide()
+        self._explain_background_once()
         return True
+
+    def _explain_background_once(self) -> None:
+        """The first time only: a closed window that is still at work should say so."""
+        marker = profile_paths(GLib)[0] / "background-explained"
+        if marker.exists():
+            return
+        try:
+            marker.touch()
+        except OSError:
+            return
+        notice = Gio.Notification.new("Stormtrace is still watching")
+        notice.set_body(
+            "Open it again from the bar. To stop it, choose Exit in the window or press Ctrl+Q there."
+        )
+        if ICON_PATH.is_file():
+            notice.set_icon(Gio.FileIcon.new(Gio.File.new_for_path(str(ICON_PATH))))
+        notice.set_default_action("app.present")
+        self.send_notification("stormtrace-background", notice)
 
     def _on_script_message(
         self,
@@ -146,12 +180,19 @@ class StormtraceApplication(Gtk.Application):
             self._toggle_fullscreen()
         elif action == "quit":
             self._begin_exit()
+        elif action in ("keep-watching:on", "keep-watching:off"):
+            self.keep_watching = action.endswith(":on")
 
     def _on_load_changed(
         self, _web_view: WebKit2.WebView, load_event: WebKit2.LoadEvent
     ) -> None:
         if load_event == WebKit2.LoadEvent.FINISHED:
             self._notify_fullscreen_state()
+
+    def _on_page_terminated(self, web_view: WebKit2.WebView, _reason: object) -> None:
+        """A page that dies behind a closed window would stop the alerts unseen, so start it again."""
+        if not self.is_exiting:
+            GLib.timeout_add_seconds(5, lambda: bool(web_view.load_uri(self.app_url)))
 
     def _on_window_state_event(
         self, _window: Gtk.Window, event: Gdk.EventWindowState
@@ -269,7 +310,7 @@ class StormtraceApplication(Gtk.Application):
         commands = hyprland_window_commands(
             client,
             monitor,
-            (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+            self.restore_size or (DEFAULT_WIDTH, DEFAULT_HEIGHT),
             (MIN_WIDTH, MIN_HEIGHT),
         )
         for command in commands:

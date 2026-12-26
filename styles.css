@@ -96,6 +96,8 @@ kbd {
 }
 .icon-button.native-only { display: none; }
 body.native-shell .icon-button.native-only { display: grid; }
+.alert-row.native-only { display: none; }
+body.native-shell .alert-row.native-only { display: flex; }
 #monitorButton.is-paused { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 62%, var(--line)); }
 .exit-button:hover { color: var(--danger); border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface-3)); }
 

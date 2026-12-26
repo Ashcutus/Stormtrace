@@ -78,6 +78,45 @@ print("ok")
   assert.equal(execFileSync('python3', ['-c', script], { encoding: 'utf8' }).trim(), 'ok');
 });
 
+test('closing the window quits, or hides it when Stormtrace was asked to keep watching', () => {
+  // The desktop libraries are replaced by stand-ins, so this runs anywhere.
+  const script = `
+import sys, types, tempfile, pathlib
+class Any(type):
+    def __getattr__(cls, name): return Stub
+class Stub(metaclass=Any):
+    def __init__(self, *a, **k): pass
+    def __getattr__(self, name): return lambda *a, **k: None
+gi = types.ModuleType("gi"); gi.require_version = lambda *a: None; repo = types.ModuleType("gi.repository")
+for name in ("Gdk", "Gio", "GLib", "Gtk", "WebKit2"): setattr(repo, name, Any(name, (), {}))
+repo.Gtk.Application = type("Application", (), {"__init__": lambda self, **k: None}); repo.GLib.Error = type("Error", (Exception,), {})
+timers = []; repo.GLib.timeout_add = lambda ms, call: timers.append(call); repo.GLib.timeout_add_seconds = lambda s, call: timers.append(call) or 7
+sys.modules.update({"gi": gi, "gi.repository": repo}); gi.repository = repo
+import stormtrace_app as S
+home = pathlib.Path(tempfile.mkdtemp()); S.profile_paths = lambda _g: (home, home)
+class Window:
+    visible = True; calls = []
+    def __getattr__(self, name): return lambda *a: self.calls.append(name)
+    def hide(self): self.visible = False
+    def show(self): self.visible = True
+    def get_visible(self): return self.visible
+    def get_size(self): return (1010, 720)
+app = S.StormtraceApplication("http://127.0.0.1:4999"); app.window = Window(); notices = []; app.send_notification = lambda ident, _n: notices.append(ident); ended = []
+app._begin_exit = lambda: ended.append(1)
+said = lambda text: app._on_script_message(None, types.SimpleNamespace(get_js_value=lambda: types.SimpleNamespace(is_string=lambda: True, to_string=lambda: text)))
+assert app._on_delete_event(app.window, None) is True and ended == [1] and app.window.visible
+said("keep-watching:on"); app._on_delete_event(app.window, None); assert ended == [1] and not app.window.visible and notices == ["stormtrace-background"]
+app.do_activate(); assert app.window.visible and app.restore_size == (1010, 720) and len(timers) == 1 and "present" in app.window.calls
+app._on_delete_event(app.window, None); assert notices == ["stormtrace-background"], "explained once"
+said("quit"); assert ended == [1, 1]
+said("keep-watching:off"); app._on_delete_event(app.window, None); assert ended == [1, 1, 1]
+said("keep-watching:maybe"); assert app.keep_watching is False
+loads = []; app._on_page_terminated(types.SimpleNamespace(load_uri=loads.append), None); assert timers[-1]() is False and loads == ["http://127.0.0.1:4999"]
+print("ok")
+`;
+  assert.equal(execFileSync('python3', ['-c', script], { encoding: 'utf8' }).trim(), 'ok');
+});
+
 test('native shell seeds notification permission for its own origin so restored desktop alerts still notify after restart', () => {
   const shell = readFileSync(new URL('../stormtrace_app.py', import.meta.url), 'utf8');
   assert.match(shell, /web_context\.connect\(\s*"initialize-notification-permissions",\s*self\._on_initialize_notification_permissions/);

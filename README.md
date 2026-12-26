@@ -18,7 +18,7 @@
 
 Watch thunderstorms light up the map as weather satellites see them, and get a quiet desktop alert if lightning comes close to you. When you want the bigger picture, one click brings up rain radar, UK weather warnings, floods, earthquakes, tropical cyclones, volcanoes, tsunami bulletins and space weather, all straight from official and public sources.
 
-Your location stays on your computer. There's no account, no cloud service and nothing running in the background when Stormtrace is closed.
+Your location stays on your computer. There's no account, no cloud service, and nothing runs in the background once Stormtrace is closed, unless you ask it to keep watching.
 
 > Stormtrace is for keeping an eye on the weather, not a safety warning system. Always follow official guidance.
 
@@ -45,7 +45,9 @@ Set your location once, choose an alert radius between 5 and 50 miles, and turn 
 
 You can also ask to hear about **amber and red Met Office weather warnings** covering your location, **England flood warnings** for your area, and **earthquakes** above a chosen size within a chosen distance. Each alert copies the official information once per update and links you back to the source.
 
-While Stormtrace is running, on any workspace, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running: closing the window stops Stormtrace and its alerts.
+While Stormtrace is running, on any workspace, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running.
+
+Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and the alerts and the bar icon carry on without it: press the bar icon to bring the window back, and choose **Exit** (or press `Ctrl+Q`) to stop everything.
 
 ![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts and hazard alert options](docs/screenshots/activity-monitoring.png)
 
@@ -137,7 +139,7 @@ Want it in the app launcher (`SUPER + SPACE`) too? Run:
 ~/.config/omarchy/plugins/stormtrace.lightning/install-omarchy.sh
 ```
 
-No `sudo` is needed, and nothing runs at boot. The small local service starts when you open Stormtrace and stops when you close it.
+No `sudo` is needed, and nothing runs at boot. The small local service starts when you open Stormtrace and stops when you exit.
 
 ## Getting started
 
