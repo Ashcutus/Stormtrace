@@ -107,10 +107,11 @@
     function stamp(frame) { return globalThis.StormtraceUI.date(frame.observedAt); }
     async function show(frame) {
       if (!enabled || !frame) return;
-      if (displayed?.id === frame.id) { status.textContent = freshness(); return; }
+      // Whatever was still loading is no longer wanted, also when going back to the frame on show.
       const request = ++generation;
       cancelPending?.();
       if (pending) { map.removeLayer(pending); pending = null; }
+      if (displayed?.id === frame.id) { $('radarFrameTime').textContent = `Observation: ${stamp(frame)}`; status.textContent = freshness(); return; }
       // During playback the status line stays steady; loading shows on the frame line.
       if (playing) $('radarFrameTime').textContent = `Loading ${stamp(frame)}…`; else status.textContent = `Loading radar observation ${stamp(frame)}…`;
       const [west, south, east, north] = frame.bounds, area = [[south, west], [north, east]];
@@ -137,9 +138,10 @@
         $('radarFrameTime').textContent = `Observation: ${stamp(frame)}`;
         status.textContent = freshness();
       } catch {
+        if (request !== generation) return;
         globalThis.StormtraceDiagnostics?.count("errors");
-        if (request === generation) map.removeLayer(next);
-        if (request === generation && enabled) status.textContent = `Radar image unavailable.${displayed ? ` Keeping observation ${stamp(displayed)}.` : ''} ${isWms() ? 'Try Latest frame.' : 'Check the radar setup or retry.'}`;
+        map.removeLayer(next);
+        if (enabled) status.textContent = `Radar image unavailable.${displayed ? ` Keeping observation ${stamp(displayed)}.` : ''} ${isWms() ? 'Try Latest frame.' : 'Check the radar setup or retry.'}`;
       }
     }
     async function refresh() {

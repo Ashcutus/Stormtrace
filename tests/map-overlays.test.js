@@ -73,3 +73,24 @@ test('the overlay cache holds a full map refresh of flood areas', async () => {
  for (let pass=0;pass<2;pass++) for (let i=0;i<100;i++) await provider.flood(`area${i}`);
  assert.equal(calls,100);
 });
+
+test('Python fetches different areas side by side and the same area once', () => {
+  const output = execFileSync('python3', ['-c', `
+import threading,time
+from providers.map_overlays import MapOverlayProvider
+p=MapOverlayProvider();calls=[];together=threading.Barrier(3,timeout=5)
+def work(key):
+ calls.append(key);together.wait();return dict(features=[key])
+threads=[threading.Thread(target=lambda k=k:p.resource(k,lambda:work(k))) for k in ('a','b','c')]
+[t.start() for t in threads];[t.join() for t in threads];assert sorted(calls)==['a','b','c'],calls
+def slow():
+ calls.append('d');time.sleep(.1);return dict(features=['d'])
+threads=[threading.Thread(target=lambda:p.resource('d',slow)) for _ in range(4)]
+[t.start() for t in threads];[t.join() for t in threads];assert calls.count('d')==1,calls
+def fail():raise ValueError()
+for _ in range(2):
+ try:p.resource('e',fail);assert False
+ except ValueError:pass
+assert not p.busy and len(p.cache)==4;print('ok')`], { encoding: 'utf8' }).trim();
+  assert.equal(output, 'ok');
+});

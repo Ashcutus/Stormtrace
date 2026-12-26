@@ -155,6 +155,8 @@ test('warnings match the map area with the closest places, ignoring other levels
   assert.equal(matchArea(query('YELLOW', ['Gloucestershire'], ['rain']), records), rain);
   assert.equal(matchArea(query('AMBER', ['Cornwall', 'Devon']), records), amber);
   assert.equal(matchArea(query('RED', ['Cornwall']), records), null);
+  assert.equal(matchArea(query('YELLOW', ['Kent']), records), null, 'a shared region alone is not the same warning');
+  assert.ok(matchArea(query('YELLOW', []), records), 'a warning for a whole region still finds its area');
   assert.equal(matchArea({ level: 'YELLOW', types: ['wind'], areas: [{ regionName: 'Orkney & Shetland', subRegions: [] }] }, records), null);
   // A summary whose place names differ from the area's still matches on its region and shared places.
   const highland = area('highland', 'YELLOW', 'WIND', [{ regionName: 'Highlands & Eilean Siar', subRegions: ['Eilean Siar', 'Highland'] }]);

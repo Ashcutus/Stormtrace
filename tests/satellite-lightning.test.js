@@ -52,27 +52,52 @@ test("a real GOES file gives its flashes with unsigned packed times and full pro
   assert.throws(() => C.normalizeGoesFile({ get: () => undefined }, key, "goes18", 5), { code: "malformed" });
 });
 
-test("GOES polling starts on a cell boundary, continues from the last file and comes back for one that failed", async () => {
-  let now = Date.UTC(2026, 0, 1, 0, 7), fail = "", listed = [];
-  const name = (time) => { const base = C.goesKeyBefore("goes18", time); return `${base}0_e20260010000000_c20260010000000.nc`; };
-  const provider = new C.GoesLightningProvider({ id: "goes18", now: () => now, fetch: async (url, options) => {
+function goesArchive(start) {
+  const archive = { now: start, broken: new Set(), garbled: new Set(), hidden: new Set(), asked: [], listed: [] };
+  archive.name = (time) => `${C.goesKeyBefore("goes18", time)}0_e20260010000000_c20260010000000.nc`;
+  archive.provider = new C.GoesLightningProvider({ id: "goes18", now: () => archive.now, fetch: async (url, options) => {
     assert.equal(options.credentials, "omit");
-    if (!url.includes("list-type")) { if (fail && url.endsWith(fail)) return { ok: false, status: 503, headers: headers() }; return { ok: true, headers: headers(), arrayBuffer: async () => new ArrayBuffer(1) }; }
-    const after = decodeURIComponent(/start-after=([^&]+)/.exec(url)[1]); listed.push(after);
-    const keys = []; for (let time = now - 30 * 60000; time <= now - 40000; time += 20000) if (name(time) > after) keys.push(name(time));
+    if (!url.includes("list-type")) {
+      const file = url.split(".com/")[1]; archive.asked.push(file);
+      if (archive.broken.has(file)) return { ok: false, status: 503, headers: headers() };
+      return { ok: true, headers: headers(), arrayBuffer: async () => file };
+    }
+    const after = decodeURIComponent(/start-after=([^&]+)/.exec(url)[1]); archive.listed.push(after);
+    const keys = []; for (let time = archive.now - 30 * 60000; time <= archive.now - 40000; time += 20000) if (archive.name(time) > after && !archive.hidden.has(archive.name(time))) keys.push(archive.name(time));
     return { ok: true, headers: headers(), text: async () => `<ListBucketResult>${keys.map((item) => `<Key>${item}</Key>`).join("")}<Key>../other</Key></ListBucketResult>` };
-  }, readFile: () => ({ get: (column) => ({ value: { flash_lat: [40], flash_lon: [-130], flash_quality_flag: [0], flash_time_offset_of_first_event: [20000] }[column] }) }) });
+  }, readFile: (file) => { if (archive.garbled.has(file)) throw new Error("garbled"); return { get: (column) => ({ value: { flash_lat: [40], flash_lon: [-130], flash_quality_flag: [0], flash_time_offset_of_first_event: [20000] }[column] }) }; } });
+  return archive;
+}
+
+test("GOES polling starts on a cell boundary and reads every file once, whatever order they arrive in", async () => {
+  const archive = goesArchive(Date.UTC(2026, 0, 1, 0, 7)), { provider, name } = archive;
   const first = await provider.poll();
   assert.equal(first.since, Date.UTC(2025, 11, 31, 23, 50), "across midnight and new year");
-  assert.match(listed[0], /^GLM-L2-LCFA\/2025\/365\/23\//);
-  assert.equal(first.records.length, (now - 40000 - first.since) / 20000 + 1); assert.equal(first.complete, false); assert.equal(first.health.available, true);
-  now += 60000; fail = name(now - 60000);
+  assert.match(archive.listed[0], /^GLM-L2-LCFA\/2025\/365\/23\//);
+  assert.equal(first.records.length, (archive.now - 40000 - first.since) / 20000 + 1); assert.equal(first.complete, false); assert.equal(first.health.available, true); assert.equal(first.gaps, 0);
+  // The middle one of three fails: the others are used now, and it is asked for again.
+  archive.now += 60000; const middle = name(archive.now - 60000); archive.broken.add(middle);
   const second = await provider.poll();
-  assert.equal(second.since, null); assert.equal(second.records.length, 1, "what arrived before the failure is kept");
-  await assert.rejects(provider.poll()); fail = "";
-  assert.equal((await provider.poll()).records.length, 2, "nothing is read twice");
+  assert.equal(second.since, null); assert.equal(second.records.length, 2); assert.equal(second.gaps, 0);
+  assert.equal((await provider.poll()).gaps, 1, "still missing the second time");
+  archive.broken.clear(); archive.asked = [];
+  const third = await provider.poll(); assert.equal(third.records.length, 1); assert.equal(third.gaps, 0); assert.deepEqual(archive.asked, [middle]);
+  // One that is published after a newer one.
+  archive.now += 60000; const late = name(archive.now - 80000); archive.hidden.add(late);
+  assert.equal((await provider.poll()).records.length, 2); archive.hidden.clear(); assert.equal((await provider.poll()).records.length, 1);
+  archive.asked = []; await provider.poll(); assert.equal(archive.asked.length, 0, "nothing is read twice");
   provider.restart(); assert.notEqual((await provider.poll()).since, null);
-  const broken = new C.GoesLightningProvider({ id: "goes19", now: () => now, fetch: async () => ({ ok: true, headers: headers(), text: async () => "<html>" }) });
+});
+
+test("GOES files that cannot be read are given up, and no answer at all is a failure that still starts from nothing", async () => {
+  const archive = goesArchive(Date.UTC(2026, 0, 1, 12, 7)), { provider, name } = archive;
+  await provider.poll(); archive.now += 40000; const bad = name(archive.now - 60000); archive.garbled.add(bad);
+  for (let time = 0; time < 6; time += 1) { archive.now += 20000; await provider.poll(); }
+  assert.equal(archive.asked.filter((file) => file === bad).length, 4); assert.equal((await provider.poll()).gaps, 1);
+  archive.now += 20 * 60000; assert.equal((await provider.poll()).gaps, 0, "forgotten once it is too old to matter");
+  provider.restart(); for (let time = archive.now - 30 * 60000; time <= archive.now; time += 20000) archive.broken.add(name(time));
+  await assert.rejects(provider.poll()); archive.broken.clear(); assert.notEqual((await provider.poll()).since, null);
+  const broken = new C.GoesLightningProvider({ id: "goes19", now: () => archive.now, fetch: async () => ({ ok: true, headers: headers(), text: async () => "<html>" }) });
   await assert.rejects(broken.poll(), { code: "malformed" }); assert.equal(broken.health.lastError.code, "malformed");
 });
 
@@ -85,10 +110,10 @@ test("Meteosat pictures become storm cells that hold at least what the colours s
   assert.equal(cells[0].time, frame); assert.equal(cells[0].latest, frame + 300000); assert.ok(Math.abs(cells[0].lon - 0.05) < 1e-9);
   assert.throws(() => C.normalizeMeteosatFrame({ width: 8, height: 4, data: data.slice(4) }, frame, 5, view), { code: "malformed" });
 
-  let now = frame + 14 * 60000, type = "image/png", asked = [];
+  let now = frame + 14 * 60000, type = "image/png", asked = [], absent = "";
   const provider = new C.MeteosatLightningProvider({ now: () => now, decodeImage: async () => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) }), fetch: async (url) => {
     if (url.includes("GetCapabilities")) return { ok: true, headers: headers(), text: async () => `<Dimension name="time" default="2026-12-26T20:${now > frame + 15 * 60000 ? "40" : "35"}:00Z" units="ISO8601">` };
-    asked.push(new URL(url).searchParams.get("time")); return { ok: true, headers: headers({ "content-type": type }), blob: async () => ({}) };
+    const time = new URL(url).searchParams.get("time"); asked.push(time); return { ok: true, headers: headers({ "content-type": time === absent ? "text/xml" : type }), blob: async () => ({}) };
   } });
   const first = await provider.poll();
   assert.equal(first.complete, true); assert.equal(asked.length, 12); assert.equal(asked.at(-1), "2026-12-26T20:35:00.000Z");
@@ -97,6 +122,11 @@ test("Meteosat pictures become storm cells that hold at least what the colours s
   type = "image/png"; asked = []; await provider.poll(); assert.deepEqual(asked, ["2026-12-26T20:40:00.000Z"]);
   provider.restart(); asked = []; now += 40 * 60000; await provider.poll();
   assert.ok(asked.every((time) => Date.parse(time) >= now - 70 * 60000), "never a picture the hourly archive already holds");
+  // One picture that never appears does not hold up the ones after it, and is not asked for for ever.
+  now = frame + 20 * 60000; provider.restart(); absent = "2026-12-26T20:05:00.000Z"; asked = [];
+  const patchy = await provider.poll(); assert.equal(asked.length, 12); assert.equal(patchy.sourceDataTimestamp, frame + 10 * 60000); assert.equal(patchy.gaps, 0);
+  for (let time = 0; time < 8; time += 1) await provider.poll();
+  assert.equal(asked.filter((time) => time === absent).length, 5); assert.equal(asked.length, 16); assert.equal((await provider.poll()).gaps, 1);
 });
 
 test("the feed downloads only the satellites that are wanted, backs off, and asks again after a pause", async () => {
@@ -106,7 +136,7 @@ test("the feed downloads only the satellites that are wanted, backs off, and ask
   const feed = Feed.create({ providers: [provider("a"), provider("b")], wanted: () => wanted, onLightning: (batch) => received.push(batch), onStatus: (status) => states.push(status), setTimer: (run, delay) => { timers.set(++ids, { run, delay }); return ids; }, clearTimer: (id) => timers.delete(id) });
   const settle = () => new Promise(setImmediate), fire = async () => { const [id, timer] = [...timers].at(-1); timers.delete(id); timer.run(); await settle(); return timer.delay; };
   feed.start(); await settle();
-  assert.deepEqual(calls, { a: 1, b: 0 }); assert.equal(received[0].first, true); assert.deepEqual(states.at(-1), { watching: ["A"], failed: [], waiting: [] });
+  assert.deepEqual(calls, { a: 1, b: 0 }); assert.equal(received[0].first, true); assert.deepEqual(states.at(-1), { watching: ["A"], failed: [], gaps: [], waiting: [] });
   assert.equal(await fire(), 20000); assert.equal(received[1].first, false);
   fail = true; await fire(); assert.deepEqual(states.at(-1).failed, ["A"]); assert.equal(await fire(), 40000); assert.equal([...timers.values()].at(-1).delay, 80000);
   fail = false; await fire();
@@ -141,6 +171,30 @@ test("new flashes add to a storm cell, and a fresh start replaces what was saved
   assert.equal(app.satelliteRate().recent, 3);
 });
 
+test("an incomplete download after a restart neither lowers a saved count nor counts the rest twice", () => {
+  const app = loadApp(), slot = Math.floor(app.now() / 300000) * 300000; app.advance(slot + 299000 - app.now());
+  const [one, two, three] = [5000, 4000, 1000].map((age) => flash(app, age));
+  batch(app, [one, two, three], { since: slot });
+  batch(app, [one], { since: slot }); assert.equal(flashesHeld(app), 3, "the archive has seen more");
+  batch(app, [two]); assert.equal(flashesHeld(app), 3); batch(app, [three]); assert.equal(flashesHeld(app), 3);
+  batch(app, [flash(app, 500)]); assert.equal(flashesHeld(app), 4);
+});
+
+test("a growing cell moves to the middle of its flashes, also in the hourly archive", () => {
+  const app = loadApp(), at = (lat, count, age) => Array.from({ length: count }, (_, index) => ({ ...flash(app, age + index, lat), id: `${lat}:${age}:${index}` }));
+  batch(app, at(-10.01, 1, 2000)); batch(app, at(-10.19, 9, 1000));
+  const [cell] = app.state.strikes.values(); assert.ok(Math.abs(cell.lat + 10.172) < 1e-6, String(cell.lat));
+  const hour = Math.floor(app.now() / 3600000) * 3600000; app.advance(hour + 3600000 + 60000 - app.now());
+  batch(app, at(-10.01, 1, 0)); app.advance(6 * 60000); batch(app, at(-10.41, 9, 0)); app.advance(71 * 60000); app.archiveOlderCells(true); app.advance(6 * 60000); app.archiveOlderCells(true);
+  const merged = [...app.state.strikes.values()].find((item) => item.flashes === 10 && item.time >= hour + 3600000); assert.ok(merged && Math.abs(merged.lat + 10.37) < 1e-6, JSON.stringify([...app.state.strikes.values()]));
+});
+
+test("the flash rate falls when it goes quiet, not only at the next flash", () => {
+  const app = loadApp(); app.state.monitoringPaused = false;
+  batch(app, [flash(app, 5000)], { until: app.now() }); assert.equal(app.satelliteRate().recent, 1);
+  app.advance(6 * 60000); batch(app, [], { until: app.now() }); assert.equal(app.satelliteRate().recent, 0); assert.equal(app.satelliteRate().previous, 1);
+});
+
 test("joining older cells keeps every flash and the order of the archive", () => {
   const app = loadApp();
   for (let minutes = 170; minutes > 0; minutes -= 5) batch(app, [flash(app, minutes * 60000), flash(app, minutes * 60000 - 1000, 5.05)]);
@@ -168,6 +222,13 @@ test("alerts use satellite lightning near the saved location", () => {
   Object.assign(app.state, { userLocation: { lat: -10, lon: -50, accuracy: 0 }, notificationsEnabled: true, radiusMiles: 20 });
   batch(app, [flash(app, 10 * 60000), flash(app, 5000, 20)]); assert.equal(app.notifications.length, 0, "old, or far away");
   batch(app, [flash(app, 5000, 20), flash(app, 6000)]); assert.equal(app.notifications.length, 1); assert.match(app.notifications[0].body, /^About /);
+  // The same files again after a restart, when the pause between alerts is forgotten: nothing new to say.
+  app.advance(2 * 60000 + 1000); const again = flash(app, 100); batch(app, [again]); assert.equal(app.notifications.length, 2);
+  app.state.lastAlertAt = 0; app.advance(30000); batch(app, [again], { since: app.now() - 900000 }); assert.equal(app.notifications.length, 2);
+  batch(app, [flash(app, 200)]); assert.equal(app.notifications.length, 3, "new lightning still counts");
+  // The bar follows the place and the radius of the moment.
+  batch(app, [flash(app, 500, -10.2)]); app.updateProximityStats(); assert.ok(app.state.lastNearbyStrikeAt > 0);
+  app.state.radiusMiles = 1; app.updateProximityStats(); assert.equal(app.state.lastNearbyStrikeAt, 0); app.state.radiusMiles = 20;
   app.document.hidden = true;
   app.state.userLocation = { lat: 40, lon: -106.2, accuracy: 0 };
   assert.deepEqual([...app.wantedSatellites()].sort(), ["goes18", "goes19"], "a circle across two satellites needs both");

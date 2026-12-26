@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
@@ -150,4 +151,13 @@ print(json.dumps({"get": [ask("/api/health", host)[0] for host in hosts], "head"
 `], { encoding: "utf8" }));
   assert.deepEqual(python.get, node); assert.equal(python.head, 403); assert.equal(python.post, 403);
   assert.equal(python.policy, policy);
+});
+
+test("the Python server starts on an IPv6 loopback address too", { skip: !Object.values(networkInterfaces()).flat().some((item) => item.address === "::1") }, () => {
+  const output = execFileSync("python3", ["-c", `
+import server, threading, urllib.request
+http = server.Server(("::1", 0), server.Handler); server.PORT = http.server_port
+threading.Thread(target=http.serve_forever, daemon=True).start()
+print(urllib.request.urlopen("http://[::1]:%d/api/health" % http.server_port).status); http.shutdown()`], { encoding: "utf8", env: { ...process.env, STORMTRACE_HOST: "::1" }, stdio: ["ignore", "pipe", "ignore"] });
+  assert.equal(output.trim(), "200");
 });

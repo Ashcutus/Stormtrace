@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 import json
 import os
 import re
+import socket
 import time
 import math
 from stormtrace_platform import local_api_key, local_setting, read_omarchy_theme, RadarAdapter, RadarSetup
@@ -276,7 +277,11 @@ def compare_versions(left, right):
     return (left_parts > right_parts) - (left_parts < right_parts)
 
 
+class Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6 if ":" in HOST else socket.AF_INET
+
+
 if __name__ == "__main__":
-    print(f"Stormtrace ready at http://{HOST}:{PORT}")
+    print(f"Stormtrace ready at http://{f'[{HOST}]' if ':' in HOST else HOST}:{PORT}")
     print("Historical API backfill enabled." if API_KEY else "Using local rolling history (no LIGHTNING_API_KEY set).")
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    Server((HOST, PORT), Handler).serve_forever()

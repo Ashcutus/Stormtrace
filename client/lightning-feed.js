@@ -6,13 +6,13 @@
    * at, and that does not watch the saved location, is not downloaded.
    */
   function create({ providers, wanted, onLightning, onStatus = () => {}, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    const feeds = providers.map((provider) => ({ provider, timer: null, busy: false, failures: 0, loaded: false }));
+    const feeds = providers.map((provider) => ({ provider, timer: null, busy: false, failures: 0, gaps: 0, loaded: false }));
     let running = false;
     const active = () => { const ids = wanted(); return feeds.filter((feed) => ids.has(feed.provider.id)); };
     function report() {
       if (!running) return;
       const now = active();
-      onStatus({ watching: now.map((feed) => feed.provider.satellite.name), failed: now.filter((feed) => feed.failures).map((feed) => feed.provider.satellite.name), waiting: now.filter((feed) => !feed.loaded && !feed.failures).map((feed) => feed.provider.satellite.name) });
+      onStatus({ watching: now.map((feed) => feed.provider.satellite.name), failed: now.filter((feed) => feed.failures).map((feed) => feed.provider.satellite.name), gaps: now.filter((feed) => feed.gaps && !feed.failures).map((feed) => feed.provider.satellite.name), waiting: now.filter((feed) => !feed.loaded && !feed.failures).map((feed) => feed.provider.satellite.name) });
     }
     async function check(feed) {
       if (!running || feed.busy) return;
@@ -24,8 +24,8 @@
         // Paused while it was on its way: ask for it again when lightning is resumed.
         if (!running) { feed.provider.restart(); return; }
         if (feed.failures) globalThis.StormtraceDiagnostics?.count("reconnects");
-        feed.failures = 0;
-        onLightning({ provider: feed.provider, records: result.records, since: result.since, complete: result.complete, first: !feed.loaded, health: result.health });
+        feed.failures = 0; feed.gaps = result.gaps || 0;
+        onLightning({ provider: feed.provider, records: result.records, since: result.since, until: result.sourceDataTimestamp, complete: result.complete, first: !feed.loaded, health: result.health });
         feed.loaded = true;
       } catch {
         globalThis.StormtraceDiagnostics?.count("networkFailures");

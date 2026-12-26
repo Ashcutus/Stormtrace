@@ -276,14 +276,32 @@ test('radar panel renders precipitation type as a labelled categorical legend wi
     assert.throws(()=>globalThis.StormtraceRadar.validate({...result,legend:{unit:'category',categories:[{label:'Snow',colour:'url(evil)'}]}}));
   } finally {if(elements.radarButton.checked)elements.radarButton.listeners.click();Object.assign(globalThis,original);}
 });
-test('radar chosen while the page is still starting begins as soon as it can', () => {
+test('going back to the radar frame on show drops the one still loading', async () => {
+  const original={document:globalThis.document,L:globalThis.L},elements={},images=[],layers=new Set(),tick=()=>new Promise(setImmediate);
+  const make=()=>({children:[],style:{setProperty(){}},append(){},replaceChildren(){},classList:{add(){},remove(){}},listeners:{},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){}});
+  globalThis.document={hidden:false,getElementById:id=>elements[id]??={...make(),value:id==='radarSource'?'metoffice-radar':''},addEventListener(){},createElement:make};
+  globalThis.L={imageOverlay(url){const image={url,events:{},once(n,f){this.events[n]=f;},addTo(){layers.add(this);}};images.push(image);return image;}};
+  const map={createPane(){},getPane:()=>({style:{}}),removeLayer:l=>layers.delete(l)};
+  const frame=(id,ago)=>({id,bounds:[-10,40,0,50],observedAt:Date.now()-ago,resource:{url:'/api/radar/frame?key='+id,format:'image/png'}});
+  const result={records:[frame('A',900000),frame('B',0)],health:{},missingDependencies:[],legend:{unit:'mm/h',levels:[],colours:[]}};
+  try {
+    globalThis.StormtraceRadar.mountRadar({map,fetch:async()=>({ok:true,json:async()=>result})});
+    elements.radarButton.listeners.click();await tick();images[0].events.load();await tick();
+    const slide=v=>{elements.radarTimeline.value=v;elements.radarTimeline.listeners.input();};
+    slide('0');slide('1');images[1].events.load();await tick();
+    assert.deepEqual([...layers].map(l=>l.url),['/api/radar/frame?key=B']);assert.match(elements.radarFrameTime.textContent,/^Observation/);
+    slide('0');images[2].events.load();await tick();assert.deepEqual([...layers].map(l=>l.url),['/api/radar/frame?key=A']);
+  } finally {elements.radarButton.listeners.click();Object.assign(globalThis,original);}
+});
+test('radar chosen while the page is still starting begins as soon as it can', async () => {
   const original={document:globalThis.document,L:globalThis.L};let asked=0;
   const make=()=>({children:[],style:{setProperty(){}},append(){},replaceChildren(){},classList:{add(){},remove(){}},listeners:{},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){},click(){this.checked=!this.checked;this.listeners.click?.();}});
   const elements={};globalThis.document={hidden:false,getElementById:id=>elements[id]??={...make(),value:id==='radarSource'?'noaa-conus':'',hidden:id==='radarPanel'},addEventListener(){},createElement:make};globalThis.L={};
-  const map={createPane(){},getPane:()=>({style:{}}),removeLayer(){}},fetch=()=>{asked++;return new Promise(()=>{});};
+  const map={createPane(){},getPane:()=>({style:{}}),removeLayer(){}},fetch=async()=>{asked++;throw new Error('offline');};
   try {
     globalThis.StormtraceRadar.mountRadar({map,fetch});assert.equal(asked,0);assert.equal(elements.radarPanel.hidden,true);
     elements.radarButton.checked=true;globalThis.StormtraceRadar.mountRadar({map,fetch});assert.equal(asked,1);assert.equal(elements.radarPanel.hidden,false);assert.equal(elements.radarButton.checked,true);
+    for(let n=0;n<5;n++)await new Promise(setImmediate);
   } finally {elements.radarButton.click();Object.assign(globalThis,original);}
 });
 

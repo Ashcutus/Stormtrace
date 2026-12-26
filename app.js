@@ -152,6 +152,8 @@
     themeRefreshing: false,
     openCells: new Map(),
     flashCounts: [],
+    satelliteClock: new Map(),
+    counted: new Map(),
     selectedWindow: persisted.window || "live",
     radiusMiles: persisted.radiusMiles || 20,
     notificationsEnabled: Boolean(persisted.notificationsEnabled),
@@ -904,36 +906,54 @@
     return core.satellitesInView({ south: lat - height, north: lat + height, west: lon - width, east: lon + width }, 4);
   }
 
-  function showLightningStatus({ watching, failed, waiting }) {
+  function showLightningStatus({ watching, failed, gaps = [], waiting }) {
     if (state.monitoringPaused) return;
     if (!watching.length) setStatus("paused", "No coverage here", "No free lightning satellite watches this area");
     else if (failed.length === watching.length) setStatus("error", "Reconnecting", `${failed.join(" and ")} could not be reached`);
     else if (failed.length) setStatus("error", "Degraded", `${failed.join(" and ")} could not be reached`);
+    else if (gaps.length) setStatus("error", "Degraded", `Some ${gaps.join(" and ")} data is missing`);
     else if (waiting.length === watching.length) setStatus("connecting", "Connecting", "Loading recent lightning…");
     else setStatus("live", "Live", watching.join(" · "));
   }
 
-  function receiveLightning({ provider, records, since = null, complete, first, health }) {
+  /** Two parts of one storm cell: all their flashes, at the middle of them. */
+  function joinCells(a, b) {
+    if (!a) return { satellite: b.satellite, time: b.time, flashes: b.flashes, lat: b.lat, lon: b.lon };
+    const flashes = a.flashes + b.flashes;
+    return { satellite: b.satellite, time: Math.min(a.time, b.time), flashes, lat: (a.lat * a.flashes + b.lat * b.flashes) / flashes, lon: (a.lon * a.flashes + b.lon * b.flashes) / flashes };
+  }
+
+  function moveCell(cell, { lat, lon }) {
+    if (cell.lat === lat && cell.lon === lon) return;
+    cell.lat = lat; cell.lon = lon; state.distanceCache.delete(cell);
+  }
+
+  function receiveLightning({ provider, records, since = null, until = null, complete, first, health }) {
     state.providerHealth[provider.id] = health;
+    if (Number.isFinite(until)) state.satelliteClock.set(provider.satellite.id, until);
+    // Starting again: count from nothing, next to what the archive holds.
+    if (since !== null) for (const [id, cell] of state.counted) if (cell.satellite === provider.satellite.id) state.counted.delete(id);
+    countFlashes(provider.satellite, records, since);
     if (!records.length) { scheduleStats(); return; }
     const cells = complete ? records : core.groupFlashes(records);
     const additions = [];
     for (const cell of cells) {
       const known = state.strikes.get(cell.id);
-      if (!known) additions.push(cell);
-      else if (!complete) {
-        const slot = Math.floor(cell.time / core.LIGHTNING_SLOT_MS) * core.LIGHTNING_SLOT_MS;
-        if (since !== null && slot < since) continue; // The tail of a cell that was saved whole.
-        known.flashes = cell.flashes + (since === null ? known.flashes : 0);
-        known.latest = Math.max(known.latest, cell.latest);
-        state.openCells.set(known.id, known);
-      }
+      if (complete) { if (!known) additions.push(cell); continue; }
+      const slot = Math.floor(cell.time / core.LIGHTNING_SLOT_MS) * core.LIGHTNING_SLOT_MS;
+      if (known && since !== null && slot < since) continue; // The tail of a cell that was saved whole.
+      const counted = joinCells(state.counted.get(cell.id), cell);
+      state.counted.set(cell.id, counted);
+      if (!known) { additions.push(cell); continue; }
+      // After a restart part of this is in the archive already. Whichever count is larger has seen everything the other has.
+      if (counted.flashes >= known.flashes) { known.flashes = counted.flashes; moveCell(known, counted); }
+      known.latest = Math.max(known.latest, cell.latest);
+      state.openCells.set(known.id, known);
     }
     ingestStrikes(additions, false, false);
     for (const cell of additions) { const kept = state.strikes.get(cell.id); if (kept) state.openCells.set(kept.id, kept); }
     // A long first batch is mostly finished cells, and the window may be closed again soon.
     if (first || complete) settleCells();
-    countFlashes(provider.satellite, records, since);
     globalThis.StormtraceDiagnostics?.count("received", records.length);
     globalThis.StormtraceDiagnostics?.lightning();
     const newest = records.reduce((best, record) => (record.latest ?? record.time) > (best.latest ?? best.time) ? record : best);
@@ -945,16 +965,30 @@
     scheduleStats();
   }
 
+  let alerted = null;
+  const ALERTED_KEY = "stormtrace:lightning-alerted";
+  /**
+   * One alert for the nearest new lightning. After a restart the last minutes are downloaded again, so the files that were
+   * already looked at for this place are remembered.
+   */
   function alertNearestLightning(satellite, records) {
-    if (!state.userLocation) return;
-    const oldest = Date.now() - alertMaxAge(satellite.id);
-    let nearest = null, distance = Infinity;
+    if (!state.userLocation || !state.notificationsEnabled) return;
+    const oldest = Date.now() - alertMaxAge(satellite.id), place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
+    if (!alerted) try { alerted = JSON.parse(platform.settingsStorage.getItem(ALERTED_KEY)); } catch { alerted = null; }
+    if (alerted?.place !== place || !Array.isArray(alerted.files)) alerted = { place, files: [] };
+    const before = new Set(alerted.files), files = new Set();
+    let nearest = null, distance = state.radiusMiles;
     for (const record of records) {
       if ((record.latest ?? record.time) < oldest) continue;
-      const away = strikeDistance(record);
-      if (away < distance) { nearest = record; distance = away; }
+      const away = strikeDistance(record), file = `${satellite.id}:${record.provenance?.observedAt}`;
+      if (away > state.radiusMiles || before.has(file)) continue;
+      files.add(file);
+      if (away <= distance) { nearest = record; distance = away; }
     }
-    if (nearest) checkProximityAlert({ ...nearest, region: describeRegion(nearest.lat, nearest.lon) });
+    if (!nearest) return;
+    checkProximityAlert({ ...nearest, region: describeRegion(nearest.lat, nearest.lon) });
+    alerted.files = [...alerted.files, ...files].slice(-150);
+    try { platform.settingsStorage.setItem(ALERTED_KEY, JSON.stringify(alerted)); } catch { /* remembered for this session */ }
   }
 
   /** Meteosat's pictures cover five minutes and arrive some minutes later, so its lightning is older when it is first seen. */
@@ -964,8 +998,9 @@
   function countFlashes(satellite, records, since) {
     const moments = new Map();
     for (const record of records) { const time = Math.floor((record.latest ?? record.time) / 10000) * 10000; moments.set(time, (moments.get(time) || 0) + record.flashes); }
-    const oldest = Date.now() - 30 * 60 * 1000, again = since ?? (satellite.id === "meteosat" ? Math.min(...moments.keys()) : Infinity);
-    state.flashCounts = state.flashCounts.filter((entry) => entry.time >= oldest && !(entry.satellite === satellite.id && entry.time >= again));
+    // A Meteosat picture is the whole of its moment, so it replaces what was there; GOES files add up.
+    const oldest = Date.now() - 30 * 60 * 1000, again = (time) => since !== null ? time >= since : satellite.id === "meteosat" && moments.has(time);
+    state.flashCounts = state.flashCounts.filter((entry) => entry.time >= oldest && !(entry.satellite === satellite.id && again(entry.time)));
     for (const [time, flashes] of moments) if (time >= oldest) state.flashCounts.push({ satellite: satellite.id, time, flashes });
   }
 
@@ -983,6 +1018,7 @@
     const now = Date.now();
     if (!force && now - archivedAt < 5 * 60 * 1000) return;
     archivedAt = now;
+    for (const [id, cell] of state.counted) if (cell.time < now - 30 * 60 * 1000) state.counted.delete(id);
     const older = state.strikeTimeline.slice(state.strikeTimelineStart).filter((strike) => core.isRecentCell(strike) && strike.time < now - CELL_DETAIL_MS);
     if (!older.length) return;
     settleCells(); flushStrikes();
@@ -990,7 +1026,7 @@
     for (const id of ids) state.strikes.delete(id);
     for (const cell of core.mergeOlderCells(older)) {
       const known = state.strikes.get(cell.id);
-      if (known) { known.flashes += cell.flashes; known.latest = Math.max(known.latest, cell.latest); changed.push(known); }
+      if (known) { const joined = joinCells(known, cell); known.flashes = joined.flashes; moveCell(known, joined); known.latest = Math.max(known.latest, cell.latest); changed.push(known); }
       else { const kept = normalizeStrike(cell); state.strikes.set(kept.id, kept); added.push(kept); changed.push(kept); }
     }
     const merged = new Set(ids);
@@ -1338,7 +1374,7 @@
       if (!marker) {
         marker = createStrikeMarker(strike, now, longitude);
         state.strikeMarkers.set(strike.id, marker);
-      } else if (marker.getLatLng().lng !== longitude) {
+      } else if (marker.getLatLng().lng !== longitude || marker.getLatLng().lat !== strike.lat) {
         marker.setLatLng([strike.lat, longitude]);
       }
       updateStrikeMarkerVisual(marker, strike, now);
@@ -1514,7 +1550,8 @@
     for (const { satellite, time } of state.flashCounts) if (wanted.has(satellite) && time > (newest.get(satellite) ?? 0)) newest.set(satellite, time);
     let recent = 0, previous = 0;
     for (const { satellite, time, flashes } of state.flashCounts) {
-      const age = (newest.get(satellite) ?? NaN) - time;
+      // Quiet weather moves the clock on too, not only the next flash.
+      const age = Math.max(newest.get(satellite) ?? NaN, state.satelliteClock.get(satellite) ?? 0) - time;
       if (age < span) recent += flashes; else if (age < 2 * span) previous += flashes;
     }
     return { recent, previous };
@@ -1859,6 +1896,7 @@
     const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
     let nearbyCount = 0;
     let closestDistance = Infinity;
+    let newestNearby = 0;
     for (let index = start; index < timeline.length; index += 1) {
       const strike = timeline[index];
       if (!strikeIsAfter(strike, cutoff)) continue;
@@ -1867,10 +1905,12 @@
         nearbyCount += strike.flashes || 1;
         // Meteosat's lightning is older when it arrives.
         const seen = (strike.latest ?? strike.time) + (SATELLITE_DELAY[strike.satellite] ?? 0);
-        if (seen > state.lastNearbyStrikeAt) state.lastNearbyStrikeAt = seen;
+        if (seen > newestNearby) newestNearby = seen;
       }
       if (distance < closestDistance) closestDistance = distance;
     }
+    // Worked out afresh, so moving the place or the radius also changes what the bar says.
+    state.lastNearbyStrikeAt = newestNearby;
     els.nearbyCount.textContent = nearbyCount.toLocaleString();
     els.closestStrike.textContent = Number.isFinite(closestDistance) ? formatMiles(closestDistance) : "—";
     publishBarStatus();

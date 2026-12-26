@@ -2,7 +2,9 @@
   "use strict";
   const C = globalThis.StormtraceCore;
   const goesSource = C.getSource("goes-glm"), meteosatSource = C.getSource("meteosat-li");
-  const TIMEOUT_MS = 20000, MAX_FILE_BYTES = 6_000_000, BACKFILL_MS = 15 * 60000;
+  const TIMEOUT_MS = 20000, MAX_FILE_BYTES = 6_000_000, BACKFILL_MS = 15 * 60000, OVERLAP_MS = 3 * 60000, MAX_TRIES = 4;
+  /** Files that failed more than once: lightning may be missing from the map. */
+  const gaps = (trouble) => [...trouble.values()].filter(({ tries }) => tries > 1).length;
   const satellite = (id) => C.LIGHTNING_SATELLITES.find((item) => item.id === id);
 
   async function download(fetcher, url, provider, operation, read) {
@@ -48,41 +50,48 @@
   class GoesLightningProvider {
     constructor({ id, fetch: fetcher = (...args) => globalThis.fetch(...args), readFile = (buffer, name) => new globalThis.hdf5.File(buffer, name), now = Date.now, log } = {}) {
       this.id = id; this.satellite = satellite(id); this.source = goesSource; this.interval = 20000;
-      this.fetch = fetcher; this.readFile = readFile; this.now = now; this.lastKey = ""; this.runner = new C.ProviderRunner(goesSource, { now, log });
+      this.fetch = fetcher; this.readFile = readFile; this.now = now; this.runner = new C.ProviderRunner(goesSource, { now, log });
+      this.newest = ""; this.since = null; this.done = new Set(); this.trouble = new Map();
     }
     get health() { return this.runner.health; }
-    restart() { this.lastKey = ""; }
+    restart() { this.newest = ""; this.since = null; this.done.clear(); this.trouble.clear(); }
     /**
-     * Everything new since the last call. After a gap it starts again from about a quarter of an hour ago; `since` then says
-     * from when the records are the whole story, so that they replace anything saved earlier and are not added to it.
+     * Everything not read before. After a gap it starts again from about a quarter of an hour ago; `since` then says from
+     * when that is, because some of it may have been counted and saved already. Files can appear out of order and one can
+     * fail while the next arrives, so each poll looks back a little and asks again for what is missing.
      */
     async poll() {
       return this.runner.run("flashes", async () => {
         const start = Math.floor((this.now() - BACKFILL_MS) / C.LIGHTNING_SLOT_MS) * C.LIGHTNING_SLOT_MS;
-        const host = GOES_HOSTS[this.id], earliest = goesKeyBefore(this.id, start), again = this.lastKey <= earliest;
-        const after = again ? earliest : this.lastKey, since = again ? start : null, before = this.lastKey;
-        const listing = await download(this.fetch, `${host}/?list-type=2&max-keys=60&prefix=GLM-L2-LCFA/&start-after=${encodeURIComponent(after)}`, goesSource.id, "list", (response) => response.text());
+        const again = this.newest <= goesKeyBefore(this.id, start);
+        if (again) { this.restart(); this.since = start; }
+        for (const key of [...this.done, ...this.trouble.keys()]) if (goesStart(key) < start) { this.done.delete(key); this.trouble.delete(key); }
+        const missing = [...this.trouble].filter(([, { over }]) => !over).map(([key]) => goesStart(key));
+        const from = again ? start : Math.max(start, Math.min(goesStart(this.newest) - OVERLAP_MS, ...missing));
+        const host = GOES_HOSTS[this.id];
+        const listing = await download(this.fetch, `${host}/?list-type=2&max-keys=100&prefix=GLM-L2-LCFA/&start-after=${encodeURIComponent(goesKeyBefore(this.id, from))}`, goesSource.id, "list", (response) => response.text());
         if (!listing.includes("<ListBucketResult")) throw new C.ProviderError("malformed", goesSource.id, "list");
-        const keys = [...listing.matchAll(/<Key>([^<]+)<\/Key>/g)].map((match) => match[1]).filter((key) => GOES_KEY.test(key)).sort();
-        const records = [];
-        let rejectedRecords = 0;
+        const listed = [...listing.matchAll(/<Key>([^<]+)<\/Key>/g)].map((match) => match[1]).filter((key) => GOES_KEY.test(key)).sort();
+        const keys = listed.filter((key) => !this.done.has(key) && !this.trouble.get(key)?.over), records = [];
+        let rejectedRecords = 0, problem = null;
         for (let index = 0; index < keys.length; index += 6) {
           const batch = keys.slice(index, index + 6);
           const files = await Promise.allSettled(batch.map((key) => download(this.fetch, `${host}/${key}`, goesSource.id, "flashes", (response) => response.arrayBuffer())));
           for (const [position, result] of files.entries()) {
-            // Come back for a file that did not arrive; what was read before it is kept.
-            if (result.status === "rejected") { if (this.lastKey === before) throw result.reason; return this.finish(records, rejectedRecords, since); }
-            const key = batch[position];
-            try { records.push(...normalizeGoesFile(this.readFile(result.value, key), key, this.id, this.now())); } catch { rejectedRecords += 1; }
-            this.lastKey = key;
+            const key = batch[position], tries = (this.trouble.get(key)?.tries ?? 0) + 1;
+            if (result.status === "rejected") { problem ||= result.reason; this.trouble.set(key, { tries, over: false }); continue; }
+            try { records.push(...normalizeGoesFile(this.readFile(result.value, key), key, this.id, this.now())); }
+            catch { problem ||= new C.ProviderError("malformed", goesSource.id, "flashes"); rejectedRecords += 1; this.trouble.set(key, { tries, over: tries >= MAX_TRIES }); continue; }
+            this.done.add(key); this.trouble.delete(key);
+            if (key > this.newest) this.newest = key;
           }
+          if (files.every((result) => result.status === "rejected")) break; // Nothing gets through just now.
         }
-        if (rejectedRecords && !records.length) throw new C.ProviderError("malformed", goesSource.id, "flashes");
-        return this.finish(records, rejectedRecords, since);
+        // Without the latest file and with nothing else new, there is no lightning to speak of.
+        if (problem && !records.length && !this.done.has(listed.at(-1))) throw problem;
+        const since = this.since; this.since = null; // Said once, with the first records that get through.
+        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: goesStart(this.newest), gaps: gaps(this.trouble), complete: false };
       });
-    }
-    finish(records, rejectedRecords, since) {
-      return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: goesStart(this.lastKey), complete: false };
     }
   }
 
@@ -122,10 +131,10 @@
   class MeteosatLightningProvider {
     constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), decodeImage, now = Date.now, log } = {}) {
       this.id = "meteosat"; this.satellite = satellite("meteosat"); this.source = meteosatSource; this.interval = 60000;
-      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.lastFrame = 0; this.runner = new C.ProviderRunner(meteosatSource, { now, log });
+      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.runner = new C.ProviderRunner(meteosatSource, { now, log });
     }
     get health() { return this.runner.health; }
-    restart() { this.lastFrame = 0; }
+    restart() { this.done.clear(); this.trouble.clear(); }
     picture(frame) {
       const { west, south, east, north, degrees } = VIEW;
       return download(this.fetch, `${METEOSAT_URL}&request=GetMap&layers=li_afa&styles=&crs=CRS:84&bbox=${west},${south},${east},${north}&width=${Math.round((east - west) / degrees)}&height=${Math.round((north - south) / degrees)}&format=image/png&transparent=true&time=${new Date(frame).toISOString()}`, meteosatSource.id, "frame", async (response) => {
@@ -139,18 +148,24 @@
         const listing = await download(this.fetch, `${METEOSAT_URL}&request=GetCapabilities`, meteosatSource.id, "list", (response) => response.text());
         const newest = Date.parse(/<Dimension name="time" default="([^"]+)"/.exec(listing)?.[1] ?? "");
         if (!Number.isFinite(newest) || newest % FRAME_MS || newest > this.now() + FRAME_MS) throw new C.ProviderError("malformed", meteosatSource.id, "list");
-        const records = [], frames = [];
         // Older pictures have already been joined into the hourly archive.
-        const oldest = Math.ceil((this.now() - OLDEST_FRAME_MS) / FRAME_MS) * FRAME_MS;
-        for (let frame = Math.max(this.lastFrame + FRAME_MS, newest - (MAX_FRAMES - 1) * FRAME_MS, oldest); frame <= newest; frame += FRAME_MS) frames.push(frame);
+        const oldest = Math.max(newest - (MAX_FRAMES - 1) * FRAME_MS, Math.ceil((this.now() - OLDEST_FRAME_MS) / FRAME_MS) * FRAME_MS), records = [], frames = [];
+        for (const frame of [...this.done, ...this.trouble.keys()]) if (frame < oldest) { this.done.delete(frame); this.trouble.delete(frame); }
+        for (let frame = oldest; frame <= newest; frame += FRAME_MS) if (!this.done.has(frame) && !this.trouble.get(frame)?.over) frames.push(frame);
+        let problem = null, arrived = 0;
         for (let index = 0; index < frames.length; index += 4) {
           const batch = frames.slice(index, index + 4);
-          const pictures = await Promise.all(batch.map((frame) => this.picture(frame)));
-          for (const [position, picture] of pictures.entries()) records.push(...normalizeMeteosatFrame(picture, batch[position], this.now()));
+          // A picture that is missing is asked for again later and does not hold up the ones after it.
+          const pictures = await Promise.allSettled(batch.map(async (frame) => normalizeMeteosatFrame(await this.picture(frame), frame, this.now())));
+          for (const [position, result] of pictures.entries()) {
+            const frame = batch[position], tries = (this.trouble.get(frame)?.tries ?? 0) + 1;
+            if (result.status === "rejected") { problem ||= result.reason; this.trouble.set(frame, { tries, over: tries > MAX_TRIES }); continue; }
+            records.push(...result.value); this.done.add(frame); this.trouble.delete(frame); arrived += 1;
+          }
         }
-        this.lastFrame = Math.max(this.lastFrame, newest);
+        if (problem && !arrived && !this.done.has(newest)) throw problem;
         // A cell here is the whole of its five minutes, not a part to add to.
-        return { records, since: null, sourceDataTimestamp: newest + FRAME_MS, complete: true };
+        return { records, since: null, sourceDataTimestamp: this.done.size ? Math.max(...this.done) + FRAME_MS : null, gaps: gaps(this.trouble), complete: true };
       });
     }
   }
