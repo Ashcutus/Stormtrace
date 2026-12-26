@@ -276,6 +276,16 @@ test('radar panel renders precipitation type as a labelled categorical legend wi
     assert.throws(()=>globalThis.StormtraceRadar.validate({...result,legend:{unit:'category',categories:[{label:'Snow',colour:'url(evil)'}]}}));
   } finally {if(elements.radarButton.checked)elements.radarButton.listeners.click();Object.assign(globalThis,original);}
 });
+test('radar chosen while the page is still starting begins as soon as it can', () => {
+  const original={document:globalThis.document,L:globalThis.L};let asked=0;
+  const make=()=>({children:[],style:{setProperty(){}},append(){},replaceChildren(){},classList:{add(){},remove(){}},listeners:{},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){},click(){this.checked=!this.checked;this.listeners.click?.();}});
+  const elements={};globalThis.document={hidden:false,getElementById:id=>elements[id]??={...make(),value:id==='radarSource'?'noaa-conus':'',hidden:id==='radarPanel'},addEventListener(){},createElement:make};globalThis.L={};
+  const map={createPane(){},getPane:()=>({style:{}}),removeLayer(){}},fetch=()=>{asked++;return new Promise(()=>{});};
+  try {
+    globalThis.StormtraceRadar.mountRadar({map,fetch});assert.equal(asked,0);assert.equal(elements.radarPanel.hidden,true);
+    elements.radarButton.checked=true;globalThis.StormtraceRadar.mountRadar({map,fetch});assert.equal(asked,1);assert.equal(elements.radarPanel.hidden,false);assert.equal(elements.radarButton.checked,true);
+  } finally {elements.radarButton.click();Object.assign(globalThis,original);}
+});
 
 test('radar playback starts from the oldest frame, waits for each frame, loops, and stops on manual controls', async () => {
   const original={document:globalThis.document,L:globalThis.L,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};

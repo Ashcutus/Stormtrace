@@ -264,7 +264,7 @@ test("window changes refresh statistics immediately and binary rate counts honor
   app.ingestStrikes(ages.map((age, i) => strike(i, app.now() - age * 60000)), false, false);
   app.advance(0);
   assert.equal(app.els.globalRate.textContent, "1");
-  assert.equal(app.els.rateTrend.textContent, "↑ 200% vs previous 5m");
+  assert.equal(app.els.rateTrend.textContent, "↑ 200% in 5 min");
   assert.match(app.els.hotspotList.innerHTML, /9 flashes/);
   app.selectWindow("60");
   app.advance(0);

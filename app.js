@@ -1503,8 +1503,8 @@
       els.rateTrend.textContent = recent ? "Establishing trend" : "Collecting baseline";
     } else {
       const trend = Math.round(((recent - previous) / previous) * 100);
-      els.rateTrend.textContent = `${trend >= 0 ? "↑" : "↓"} ${Math.abs(trend)}% vs previous 5m`;
-      els.rateTrend.style.color = trend >= 0 ? "var(--cyan)" : "var(--muted)";
+      els.rateTrend.textContent = `${trend >= 0 ? "↑" : "↓"} ${Math.abs(trend)}% in 5 min`;
+      els.rateTrend.style.color = trend >= 0 ? "var(--cyan)" : "";
     }
   }
 
@@ -1568,9 +1568,8 @@
         <span class="hotspot-rank">${String(index + 1).padStart(2, "0")}</span>
         <div class="hotspot-main">
           <div class="hotspot-name-row"><span class="hotspot-name">${escapeHtml(hotspot.name)}</span><span class="hotspot-count">${hotspot.count.toLocaleString()} flashes</span></div>
-          <div class="hotspot-bar"><i style="width:${Math.max(8, (hotspot.count / max) * 100)}%"></i></div>
+          <div class="hotspot-detail"><span class="hotspot-bar"><i style="width:${Math.max(4, (hotspot.count / max) * 100)}%"></i></span><span class="hotspot-trend">${hotspot.recent.toLocaleString()} in 10 min</span></div>
         </div>
-        <span class="hotspot-trend">+${hotspot.recent}</span>
       </div>
     `).join("");
   }
@@ -1772,6 +1771,8 @@
 
   function updateLocationUI() {
     if (!state.userLocation) return;
+    // Once a place is saved, finding it again is no longer the main thing to do here.
+    els.enableLocationButton.classList?.remove?.("primary");
     els.locationState.innerHTML = `
       <span class="target-icon">⌾</span>
       <div><strong>${formatCoordinates(state.userLocation.lat, state.userLocation.lon)}</strong><span>${state.userLocation.source === "manual" ? "Chosen manually" : `Automatic · uncertainty ±${formatMiles(state.userLocation.accuracy / 1609.344)}`} · ${state.radiusMiles}-mile alert radius${lightningIsWatchedHere() || isDemo ? "" : " · no free lightning satellite watches this place"}</span></div>`;
@@ -2203,7 +2204,7 @@
   function resumeDemo() {
     stopDemo();
     if (state.monitoringPaused) return;
-    setStatus("live", "Demo", "Simulated global receiver");
+    setStatus("live", "Demo", "Simulated lightning");
     els.historyState.textContent = "24h demonstration archive";
     state.demoTimer = setInterval(() => {
       const strike = generateDemoStrikes(1, true);

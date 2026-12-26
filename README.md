@@ -143,7 +143,7 @@ No `sudo` is needed, and nothing runs at boot. The small local service starts wh
 
 ## Getting started
 
-1. **Set your location.** On a new install a short welcome walks you through this. Otherwise click **Set location** in the toolbar (or press `G`). On a wired connection, or if you'd rather not share your position, use **Pick on map** or **Enter coordinates** in the sidebar instead. If only a rough position is available, Stormtrace shows how rough it is and lets you decide.
+1. **Set your location.** On a new install a short welcome walks you through this. Otherwise click **Set location** at the top (or press `G`). On a wired connection, or if you'd rather not share your position, use **Pick on map** or **Enter coordinates** in the sidebar instead. If only a rough position is available, Stormtrace shows how rough it is and lets you decide.
 2. **Choose your alerts.** Pick a radius, turn on **Desktop alerts**, and tick any hazards you'd like to hear about.
 3. **Explore.** Try the **Hazards** buttons, turn on **Radar**, or press `?` to see every keyboard shortcut.
 

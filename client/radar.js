@@ -202,6 +202,8 @@
     $('radarOff')?.addEventListener('click', () => { if (enabled) button.click(); });
     $('radarLatest').addEventListener('click', () => { stopPlayback(); followLatest = true; slider.value = records.length - 1; show(records.at(-1)); refresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    // Radar chosen while the page was still starting: the box is ticked, so begin now.
+    if (button.checked && !enabled) { button.checked = false; button.click(); }
     return { refresh };
   }
   globalThis.StormtraceRadar = { validate, mountRadar };

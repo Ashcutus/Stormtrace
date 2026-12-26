@@ -28,12 +28,27 @@
           </div>
         </div>
 
-        <div class="status-cluster" aria-label="Lightning stream status">
+        <div class="search-wrap">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <label class="sr-only" for="placeSearch">Find a place or coordinates</label>
+          <input id="placeSearch" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchResults" autocomplete="off" placeholder="Find a place or 51.50, -0.12" />
+          <kbd>/</kbd>
+          <div class="search-results" id="searchResults" role="listbox" hidden></div>
+          <span id="searchStatus" class="sr-only" role="status"></span>
+        </div>
+
+        <button class="text-button" id="locationButton" type="button" title="Request your current position (G)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s6-5 6-11a6 6 0 1 0-12 0c0 6 6 11 6 11Z"/><circle cx="12" cy="10" r="2"/></svg>
+          <span>Set location</span>
+          <kbd>G</kbd>
+        </button>
+
+        <div class="status-cluster" aria-label="Lightning status">
           <span class="pulse-dot" id="statusDot"></span>
           <div>
-            <span class="eyebrow">Lightning stream</span>
+            <span class="eyebrow">Lightning</span>
             <strong id="statusLabel">Connecting</strong>
-            <span id="statusDetail">Opening lightning stream…</span>
+            <span id="statusDetail">Loading recent lightning…</span>
           </div>
         </div>
 
@@ -61,42 +76,27 @@
         </div>
       </header>
 
-      <section class="toolbar" aria-label="Search, hazard views and lightning window">
-        <div class="search-wrap">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
-          <label class="sr-only" for="placeSearch">Find a place or coordinates</label>
-          <input id="placeSearch" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchResults" autocomplete="off" placeholder="Find a place or 51.50, -0.12" />
-          <kbd>/</kbd>
-          <div class="search-results" id="searchResults" role="listbox" hidden></div>
-          <span id="searchStatus" class="sr-only" role="status"></span>
-        </div>
-
+      <section class="toolbar" aria-label="Hazard views and lightning window">
         <nav class="hazard-nav" aria-label="Hazard views">
           <span class="filter-label">Hazards</span>
           <button class="nav-button toggle-button" id="radarNavButton" type="button" aria-pressed="false" aria-controls="radarPanel" title="Show or hide radar on the map">Radar</button>
-          <button class="nav-button" id="warningsButton" type="button" aria-haspopup="dialog">Weather warnings</button>
+          <button class="nav-button" id="warningsButton" type="button" aria-haspopup="dialog" data-label="Weather warnings"><span class="label-full">Weather warnings</span><span class="label-short">Warnings</span></button>
           <button class="nav-button" id="floodsButton" type="button" aria-haspopup="dialog">Floods</button>
           <button class="nav-button" id="cyclonesButton" type="button" aria-haspopup="dialog">Cyclones</button>
           <button class="nav-button" id="volcanoesButton" type="button" aria-haspopup="dialog">Volcanoes</button>
-          <button class="nav-button" id="tsunamisButton" type="button" aria-haspopup="dialog">Tsunami bulletins</button>
+          <button class="nav-button" id="tsunamisButton" type="button" aria-haspopup="dialog" data-label="Tsunami bulletins"><span class="label-full">Tsunami bulletins</span><span class="label-short">Tsunamis</span></button>
           <button class="nav-button" id="spaceButton" type="button" aria-haspopup="dialog">Space weather</button>
           <button class="nav-button" id="earthquakesButton" type="button" aria-haspopup="dialog">Earthquakes</button>
         </nav>
 
         <div class="toolbar-end">
           <div class="time-filter" role="group" aria-label="Lightning window">
-            <span class="filter-label">Lightning window</span>
+            <span class="filter-label"><span class="label-full">Lightning window</span><span class="label-short">Lightning</span></span>
             <button class="segment active" data-window="live" title="Lightning from the last 15 minutes">Live</button>
             <button class="segment" data-window="60">1h</button>
             <button class="segment" data-window="360">6h</button>
             <button class="segment" data-window="1440" title="Rolling history collected on this device">24h</button>
           </div>
-
-          <button class="text-button" id="locationButton" type="button" title="Request your current position (G)">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s6-5 6-11a6 6 0 1 0-12 0c0 6 6 11 6 11Z"/><circle cx="12" cy="10" r="2"/></svg>
-            <span>Set location</span>
-            <kbd>G</kbd>
-          </button>
         </div>
       </section>
 
@@ -123,7 +123,7 @@
               </label>
               <label class="layer-row">
                 <input id="radarButton" type="checkbox" aria-controls="radarPanel" />
-                <span><strong>Radar</strong><small>UK, Europe and US. Source and timeline open in the sidebar.</small></span>
+                <span><strong>Radar</strong><small>UK, Europe, US and Canada. Source and timeline open in the sidebar.</small></span>
               </label>
               <label class="layer-row">
                 <input id="mapFloods" type="checkbox" />
@@ -175,7 +175,7 @@
             <div class="latest-icon">ϟ</div>
             <div>
               <span class="eyebrow">Latest lightning</span>
-              <strong id="latestLocation">Waiting for the live network</strong>
+              <strong id="latestLocation">Waiting for the first flash</strong>
             </div>
             <div class="latest-meta">
               <strong id="latestAge">—</strong>
@@ -238,7 +238,7 @@
               <article class="stat-card accent">
                 <span class="eyebrow">Flashes in view</span>
                 <strong id="visibleCount">0</strong>
-                <span id="renderCoverage" class="render-coverage"></span><span id="visibleWindow">Live · 15 min · map view</span>
+                <span id="visibleWindow">Live · 15 min · map view</span>
               </article>
               <article class="stat-card">
                 <span class="eyebrow">Flash rate</span>
@@ -247,10 +247,12 @@
               </article>
             </section>
 
+            <p id="renderCoverage" class="render-coverage"></p>
+
             <section class="hotspots-panel" aria-labelledby="hotspotsTitle">
               <div class="panel-heading">
                 <h3 id="hotspotsTitle">Hotspots · last hour</h3>
-                <button class="mini-button" id="hotspotFocus" title="Focus the leading hotspot">Focus top</button>
+                <button class="mini-button" id="hotspotFocus" title="Move the map to the busiest area">Show busiest</button>
               </div>
               <div class="hotspot-list" id="hotspotList">
                 <div class="empty-state">Waiting for enough lightning to find active areas…</div>
@@ -271,7 +273,7 @@
                 </div>
               </div>
               <div class="location-actions">
-                <button class="wide-button" id="enableLocationButton" type="button">Locate me <kbd>G</kbd></button>
+                <button class="wide-button primary" id="enableLocationButton" type="button">Locate me <kbd>G</kbd></button>
                 <button class="wide-button" id="setHere" type="button" aria-pressed="false" title="Click the map to choose a monitoring point">Pick on map</button>
               </div>
               <button class="wide-button" id="approximateLocationButton" type="button" hidden>Use approximate location</button>
@@ -280,12 +282,17 @@
                 <form id="manualLocationForm">
                   <label>Latitude<input id="manualLatitude" type="number" min="-90" max="90" step="any" required placeholder="53.39" /></label>
                   <label>Longitude<input id="manualLongitude" type="number" min="-180" max="180" step="any" required placeholder="-2.597" /></label>
-                  <button class="wide-button" type="submit">Save location</button>
+                  <button class="wide-button primary" type="submit">Save location</button>
                 </form>
                 <p class="permission-note">Works on Ethernet without automatic location.</p>
               </details>
               <p class="permission-note" id="locationFeedback" role="status"></p>
             </section>
+
+            <div class="proximity-stats">
+              <div><span>In radius · last hour</span><strong id="nearbyCount">—</strong></div>
+              <div><span>Closest</span><strong id="closestStrike">—</strong></div>
+            </div>
 
             <div class="radius-control">
               <div class="range-labels">
@@ -323,11 +330,6 @@
               </div>
               <p id="hazardAlertStatus" class="permission-note" role="status"></p>
             </fieldset>
-
-            <div class="proximity-stats">
-              <div><span>In radius · last hour</span><strong id="nearbyCount">—</strong></div>
-              <div><span>Closest</span><strong id="closestStrike">—</strong></div>
-            </div>
 
             <p class="permission-note" id="permissionNote">Notifications remain on this device. Monitoring coordinates and distances stay local. Maps, place search and automatic location use external services.</p>
           </section>
@@ -368,8 +370,7 @@
             </div>
           </div>
           <p id="warningStatus" role="status" aria-live="polite">Not checked yet.</p>
-          <p id="warningAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://github.com/Ashcutus/Stormtrace/blob/main/docs/warnings.md#setup" target="_blank" rel="noopener noreferrer">Set up full warning details</a></p>
+          <div class="dialog-source"><p id="warningAttribution" class="dialog-attribution"></p><p class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://github.com/Ashcutus/Stormtrace/blob/main/docs/warnings.md#setup" target="_blank" rel="noopener noreferrer">Set up full warning details</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Warnings and saved history">
           <p class="history-notes" id="warningStorageStatus" hidden></p>
@@ -390,8 +391,7 @@
             </div>
           </div>
           <p id="warningMapStatus" role="status">Not checked yet.</p>
-          <p id="warningMapAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://www.metoffice.gov.uk/api/assets/file/NSWWSOpenLicencepdf?prefix=assets" target="_blank" rel="noopener noreferrer">Source licence</a></p>
+          <div class="dialog-source"><p id="warningMapAttribution" class="dialog-attribution"></p><p class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://www.metoffice.gov.uk/api/assets/file/NSWWSOpenLicencepdf?prefix=assets" target="_blank" rel="noopener noreferrer">Source licence</a></p></div>
         </header>
         <div class="hazard-dialog-content warning-map-content" tabindex="0" role="region" aria-label="Warning map and source guidance">
           <div id="warningAreaMap" aria-label="Dedicated UK weather warning areas"></div>
@@ -422,8 +422,7 @@
             </div>
           </div>
           <p id="floodStatus" role="status" aria-live="polite">Not checked yet.</p>
-          <p id="floodAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a id="floodOfficialLink" href="https://check-for-flooding.service.gov.uk/alerts-and-warnings" target="_blank" rel="noopener noreferrer">Official England flood information ↗</a></p>
+          <div class="dialog-source"><p id="floodAttribution" class="dialog-attribution"></p><p class="dialog-links"><a id="floodOfficialLink" href="https://check-for-flooding.service.gov.uk/alerts-and-warnings" target="_blank" rel="noopener noreferrer">Official England flood information ↗</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Flood warnings and saved history">
           <p id="floodCoverage" class="coverage-note">England live feed, all areas. This list does not check whether your saved point is affected.</p>
@@ -446,8 +445,7 @@
             </div>
           </div>
           <p id="earthquakeStatus" role="status" aria-live="polite">Not checked yet.</p>
-          <p id="earthquakeAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a href="https://earthquake.usgs.gov/earthquakes/map/" target="_blank" rel="noopener noreferrer">Latest earthquakes on USGS ↗</a></p>
+          <div class="dialog-source"><p id="earthquakeAttribution" class="dialog-attribution"></p><p class="dialog-links"><a href="https://earthquake.usgs.gov/earthquakes/map/" target="_blank" rel="noopener noreferrer">Latest earthquakes on USGS ↗</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Earthquakes and saved history">
           <p class="coverage-note">USGS past-day feed. Reporting varies by region, and preliminary magnitudes and locations can change. This is not earthquake early warning.</p>
@@ -470,8 +468,7 @@
           </div>
           <p id="cyclonesStatus" role="status" aria-live="polite">Not checked yet.</p>
           <p id="cyclonesComponents" role="status" hidden></p>
-          <p id="cyclonesAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a id="cyclonesOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="cyclonesTerms" target="_blank" rel="noopener noreferrer">Source terms</a></p>
+          <div class="dialog-source"><p id="cyclonesAttribution" class="dialog-attribution"></p><p class="dialog-links"><a id="cyclonesOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="cyclonesTerms" target="_blank" rel="noopener noreferrer">Source terms</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Cyclone records and saved history">
           <p id="cyclonesCoverage" class="coverage-note"></p>
@@ -494,8 +491,7 @@
           </div>
           <p id="volcanoesStatus" role="status" aria-live="polite">Not checked yet.</p>
           <p id="volcanoesComponents" role="status" hidden></p>
-          <p id="volcanoesAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a id="volcanoesOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="volcanoesTerms" target="_blank" rel="noopener noreferrer">Source terms</a></p>
+          <div class="dialog-source"><p id="volcanoesAttribution" class="dialog-attribution"></p><p class="dialog-links"><a id="volcanoesOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="volcanoesTerms" target="_blank" rel="noopener noreferrer">Source terms</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Volcano records and saved history">
           <p id="volcanoesCoverage" class="coverage-note"></p>
@@ -518,8 +514,7 @@
           </div>
           <p id="tsunamisStatus" role="status" aria-live="polite">Not checked yet.</p>
           <p id="tsunamisComponents" role="status" hidden></p>
-          <p id="tsunamisAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a id="tsunamisOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="tsunamisTerms" target="_blank" rel="noopener noreferrer">Source terms</a></p>
+          <div class="dialog-source"><p id="tsunamisAttribution" class="dialog-attribution"></p><p class="dialog-links"><a id="tsunamisOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="tsunamisTerms" target="_blank" rel="noopener noreferrer">Source terms</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Tsunami bulletins and saved history">
           <p id="tsunamisCoverage" class="coverage-note"></p>
@@ -543,8 +538,7 @@
           </div>
           <p id="spaceStatus" role="status" aria-live="polite">Not checked yet.</p>
           <p id="spaceComponents" role="status" hidden></p>
-          <p id="spaceAttribution" class="dialog-attribution"></p>
-          <p class="dialog-links"><a id="spaceOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="spaceTerms" target="_blank" rel="noopener noreferrer">Source terms</a> · <a href="https://www.spaceweather.gov/noaa-scales-explanation" target="_blank" rel="noopener noreferrer">What the R, S and G scales mean</a></p>
+          <div class="dialog-source"><p id="spaceAttribution" class="dialog-attribution"></p><p class="dialog-links"><a id="spaceOfficialLink" target="_blank" rel="noopener noreferrer">Official source ↗</a> · <a id="spaceTerms" target="_blank" rel="noopener noreferrer">Source terms</a> · <a href="https://www.spaceweather.gov/noaa-scales-explanation" target="_blank" rel="noopener noreferrer">What the R, S and G scales mean</a></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Space weather records and saved history">
           <p id="spaceCoverage" class="coverage-note"></p>
@@ -594,7 +588,7 @@
         </ol>
         <p>Stormtrace is for keeping an eye on the weather. Always follow official guidance.</p>
         <div class="welcome-actions">
-          <button type="button" class="wide-button" id="welcomeLocate">Locate me</button>
+          <button type="button" class="wide-button primary" id="welcomeLocate">Locate me</button>
           <button type="button" class="wide-button" id="welcomePick">Pick on map</button>
           <button value="close" class="mini-button">Explore first</button>
         </div>

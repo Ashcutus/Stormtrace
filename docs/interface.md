@@ -1,10 +1,11 @@
 # Views, controls and source states
 
-Stormtrace combines a continuously connected lightning viewer with optional on-demand hazard information. The layout has four parts:
+Stormtrace combines a continuously connected lightning viewer with optional on-demand hazard information. The layout has five parts:
 
-- **Toolbar**: place search, the **Hazards** buttons, the **Lightning window** (Live, 1h, 6h, 24h) and **Set location**.
+- **Header**: place search, **Set location**, the lightning status with the satellites in use, and the pause, reconnect, appearance, about, fullscreen and exit buttons.
+- **Toolbar**: the **Hazards** buttons and the **Lightning window** (Live, 1h, 6h, 24h). It stays on one row down to the smallest window; below 1,420 pixels *Weather warnings* and *Tsunami bulletins* shorten to *Warnings* and *Tsunamis*.
 - **Map**: **Layers** (top left), the lightning-age legend, zoom controls, the latest-lightning strip and notifications.
-- **Sidebar**: the radar panel (when radar is on), **Lightning activity** (counts and hotspots), **Alerts near you** (location, alert radius, desktop alerts and hazard alerts), and lightning source details.
+- **Sidebar**: the radar panel (when radar is on), **Lightning activity** (counts and hotspots), **Alerts near you** (location, flashes in your radius, alert radius, desktop alerts and hazard alerts), and lightning source details.
 - **Footer**: the visible region and centre coordinates, common shortcuts and the clock.
 
 On narrow windows, **Map** and **Lightning & location** tabs switch between the map and the sidebar.
@@ -27,7 +28,7 @@ A new install shows a short welcome with Locate me, Pick on map and Explore firs
 
 ## Hazard views
 
-Each **Hazards** button shows a small status dot: neutral until checked, yellow while checking or when showing cached data, cyan after a successful check, red after a failed retrieval, and an outline when setup is required. Hovering or focusing the button gives the full status.
+Each **Hazards** button shows a small status square: hollow until checked, yellow while checking or when showing cached data, cyan after a successful check, red after a failed retrieval, and an outline when setup is required. Hovering or focusing the button gives the full status.
 
 Every hazard dialog uses the same header layout: title and **Close**, labelled scope selectors (country, time, magnitude, product or source) with **Refresh** and other actions, retrieval status, attribution and official links, then **Current** and **Saved history** tabs with a text filter. The header stays in place above a keyboard-scrollable content region. Coverage notes open the content region in plain language.
 
@@ -47,7 +48,11 @@ Map popups include retrieval/cache feedback alongside source times, uncertainty 
 
 ## Times
 
-Displayed instants use labelled UK local time by default. **Appearance → Show times in** can switch to this device's time zone; Met Office weather warnings and the warning map always use UK local time. Source timestamps lacking a timezone stay raw and are labelled as such. UTC epoch values and upstream source timestamps remain unchanged in stored provenance. A lightning count describes records in the selected window and current map view; the UI separately discloses a hidden layer and the 4,000-marker display limit.
+Displayed instants use labelled UK local time by default. **Appearance → Show times in** can switch to this device's time zone; Met Office weather warnings and the warning map always use UK local time. Source timestamps lacking a timezone stay raw and are labelled as such. UTC epoch values and upstream source timestamps remain unchanged in stored provenance. A lightning count describes records in the selected window and current map view; the UI separately discloses a hidden layer and how many points are drawn when there are too many to show.
+
+## Look and controls
+
+The interface is drawn like a terminal program: square edges, panel titles set into their borders, and a monospaced font for names, buttons and numbers, with a plain font for sentences. Lines have three strengths: fields and focus are brightest, buttons and panels quieter, separators faintest. All buttons share one height, edge and hover colour. A filled button marks the main action of its group, and an underlined one the current choice. Text meets a contrast of at least 4.5 to 1 in light and dark.
 
 ## Colours
 
@@ -57,7 +62,7 @@ Interface colours follow the active Omarchy palette or a custom palette. **Light
 
 Press `?` for the full shortcut list. Main-view shortcuts are suspended while a dialog is open or an editable field/source selector is active. Place search supports arrow selection, Enter and Escape with combobox state. Late results from an older query cannot replace a newer result; invalid coordinate pairs are rejected locally.
 
-All location controls are in **Your location** in the sidebar: **Locate me** (`G`), **Pick on map** and **Enter coordinates**. The toolbar **Set location** button requests your position in one click, like **Locate me**. Location source/uncertainty feedback is separate from notification permission and delivery state. A manual monitoring point is identified as chosen manually; **Locate me** can replace it. **Desktop alerts** shows whether alerts are off, on (with the radius) or blocked by the system.
+All location controls are in **Your location** in the sidebar: **Locate me** (`G`), **Pick on map** and **Enter coordinates**. The **Set location** button in the header requests your position in one click, like **Locate me**. Location source/uncertainty feedback is separate from notification permission and delivery state. A manual monitoring point is identified as chosen manually; **Locate me** can replace it. **Desktop alerts** shows whether alerts are off, on (with the radius) or blocked by the system.
 
 Settings that apply in the current session but fail to save show a persistent warning row with **Retry saving**. **Reading size** offers Default, Larger and Large settings. Reading size, time display, colour source and map controls apply immediately; custom colour edits require **Apply custom colours**. **Start custom from Omarchy colours** explicitly switches to custom mode. Reduced-motion preferences suppress UI transitions and animated map travel.
 

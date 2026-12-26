@@ -183,10 +183,10 @@ test('hazard view buttons expose retrieval state as a visible chip and an access
 test('primary features from the previous layout stay directly reachable without opening a collapsed panel',()=>{
  const html=readFileSync('index.html','utf8');
  const nav=html.slice(html.indexOf('<nav class="hazard-nav"'),html.indexOf('</nav>',html.indexOf('<nav class="hazard-nav"')));
- for(const [id,label] of [['radarNavButton','Radar'],['warningsButton','Weather warnings'],['floodsButton','Floods'],['cyclonesButton','Cyclones'],['volcanoesButton','Volcanoes'],['tsunamisButton','Tsunami bulletins'],['spaceButton','Space weather'],['earthquakesButton','Earthquakes']])assert.match(nav,new RegExp(`id="${id}"[^>]*>${label}<`),label);
+ for(const [id,label] of [['radarNavButton','Radar'],['warningsButton','Weather warnings'],['floodsButton','Floods'],['cyclonesButton','Cyclones'],['volcanoesButton','Volcanoes'],['tsunamisButton','Tsunami bulletins'],['spaceButton','Space weather'],['earthquakesButton','Earthquakes']])assert.match(nav,new RegExp(`id="${id}"[^>]*>(<span class="label-full">)?${label}<`),label);
  const toolbar=html.slice(html.indexOf('<section class="toolbar"'),html.indexOf('</section>',html.indexOf('<section class="toolbar"')));
- for(const id of ['placeSearch','locationButton'])assert.match(toolbar,new RegExp(`id="${id}"`),id);for(const w of ['live','60','360','1440'])assert.match(toolbar,new RegExp(`data-window="${w}"`));
- const header=html.slice(html.indexOf('<header class="topbar"'),html.indexOf('</header>'));for(const id of ['monitorButton','refreshButton','themeButton','infoButton','windowModeButton','exitButton'])assert.match(header,new RegExp(`id="${id}"`),id);
+ for(const w of ['live','60','360','1440'])assert.match(toolbar,new RegExp(`data-window="${w}"`));
+ const header=html.slice(html.indexOf('<header class="topbar"'),html.indexOf('</header>'));for(const id of ['placeSearch','locationButton','monitorButton','refreshButton','themeButton','infoButton','windowModeButton','exitButton'])assert.match(header,new RegExp(`id="${id}"`),id);
  const sidebar=html.slice(html.indexOf('<aside class="sidebar"'),html.indexOf('</aside>',html.indexOf('<aside class="sidebar"')));
  for(const id of ['notificationToggle','radiusRange','enableLocationButton','setHere','hotspotFocus','visibleCount','globalRate'])assert.match(sidebar,new RegExp(`id="${id}"`),id);
  assert.doesNotMatch(sidebar.slice(0,sidebar.indexOf('id="visibleCount"')),/<details class="panel lightning-details">/,'lightning activity must start open');
