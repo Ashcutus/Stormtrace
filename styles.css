@@ -155,7 +155,7 @@ body.native-shell .alert-row.native-only { display: flex; }
 .brand-block p { color: var(--text-secondary); margin: 1px 0 0; font-size: var(--font-2xs); }
 .version { color: var(--violet-bright); font-size: var(--font-xs); font-weight: 700; }
 
-.status-cluster { display: flex; align-items: center; gap: 10px; margin-left: auto; min-width: 190px; padding: 0 14px; border-left: 1px solid var(--rule); }
+.status-cluster { flex: none; display: flex; align-items: center; gap: 10px; margin-left: auto; min-width: 190px; padding: 0 14px; border-left: 1px solid var(--rule); }
 .status-cluster div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0 8px; min-width: 0; font-family: var(--font-mono); }
 .status-cluster strong { font-size: var(--font-sm); font-weight: 700; }
 .status-cluster span:last-child { grid-column: 1 / -1; color: var(--text-secondary); font: var(--font-2xs)/1.5 var(--font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
@@ -655,7 +655,7 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 
 .hazard-popup .leaflet-popup-content-wrapper, .hazard-popup .leaflet-popup-tip,
 .storm-popup .leaflet-popup-content-wrapper, .storm-popup .leaflet-popup-tip {
-  background: var(--popup-bg); color: var(--popup-text); border: 1px solid var(--popup-line); box-shadow: var(--shadow);
+  background: var(--popup-bg); color: var(--popup-text); border: 1px solid var(--popup-line); border-radius: 0; box-shadow: var(--shadow);
 }
 .hazard-popup .leaflet-popup-content-wrapper, .storm-popup .leaflet-popup-content-wrapper { padding: 0; overflow: hidden; }
 .hazard-popup .leaflet-popup-content, .storm-popup .leaflet-popup-content { margin: 0; min-width: 246px; line-height: 1.5; }
