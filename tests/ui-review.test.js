@@ -213,7 +213,7 @@ test('the warning map opens full window with its own scrolling side panel and bo
  const html=readFileSync('index.html','utf8'),css=readFileSync('styles.css','utf8');
  assert.match(html,/<aside class="warning-map-side"[\s\S]*id="warningMapList"[\s\S]*metoffice\.gov\.uk[\s\S]*<\/aside>/);
  assert.match(css,/#warningMapDialog \{ width: calc\(100vw - 24px\); height: calc\(100dvh - 24px\)/);
- assert.match(css,/\.hazard-popup \.leaflet-popup-content, \.storm-popup \.leaflet-popup-content \{ max-height:[^}]*overflow-y: auto/);
+ assert.doesNotMatch(css,/#warningAreaMap [^{]*\.leaflet-popup-content \{[^}]*max-height/);
  assert.match(css,/#warningAreaMap \.leaflet-control-attribution a \{ color: #0b4f9e; \}/);
 });
 test('every map layer uses the shared popup behaviour: same options, bounded scrolling content and badge-first layout',()=>{
@@ -221,12 +221,59 @@ test('every map layer uses the shared popup behaviour: same options, bounded scr
  for(const f of files){const s=readFileSync(f,'utf8');assert.doesNotMatch(s,/bindPopup\([^)]*\{\s*className:\s*'hazard-popup/,f+' must use UI.popupOptions');}
  assert.equal((readFileSync('client/map-hazards.js','utf8').match(/UI\.popupOptions\(/g)||[]).length,4);
  assert.match(readFileSync('app.js','utf8'),/UI\.popupOptions\(\{ className: "storm-popup"/);
- const o=UI.popupOptions({minWidth:260});assert.equal(o.className,'hazard-popup flood-map-popup');assert.equal(o.minWidth,260);assert.deepEqual(o.autoPanPaddingTopLeft,[24,76]);
- assert.match(readFileSync('styles.css','utf8'),/\.hazard-popup \.leaflet-popup-content, \.storm-popup \.leaflet-popup-content \{ max-height:[^}]*overflow-y: auto/);
- // Native 1200x780 window: a ~540px map must scroll popups inside the padded clear area, not under the strike strip.
- assert.equal(UI.popupMaxHeight(540),348);assert.ok(UI.popupMaxHeight(540)+76+84<=540);assert.equal(UI.popupMaxHeight(200),160);
- assert.match(readFileSync('styles.css','utf8'),/\.storm-popup \.leaflet-popup-content \{ max-height: min\(520px, var\(--map-popup-max, calc\(100dvh - 300px\)\)\)/);
- assert.match(readFileSync('app.js','utf8'),/sizeMapPopups\(\); fitWorld\(\);/);
+ const o=UI.popupOptions({minWidth:260});assert.equal(o.className,'hazard-popup flood-map-popup');assert.equal(o.minWidth,260);assert.deepEqual(o.autoPanPaddingTopLeft,[24,60]);
+ const css=readFileSync('styles.css','utf8');
+ assert.match(css,/\.hazard-popup \.leaflet-popup-content, \.storm-popup \.leaflet-popup-content \{ overflow-y: auto/);
+ // The popup is the only scroll area, and only its text and its map limit its height.
+ assert.doesNotMatch(css,/\.leaflet-popup-content \{[^}]*max-height/);assert.doesNotMatch(css,/\.flood-map-message \{[^}]*(max-height|overflow)/);
+ assert.match(readFileSync('app.js','utf8'),/UI\.sizePopups\(L\);[\s\S]{0,200}state\.map = L\.map\(/);
+});
+test('a popup grows, then widens, tightens, takes the place of the map bars and shrinks slightly before it ever scrolls',()=>{
+ // Stand-in Leaflet: a text of `area` square pixels, less with closer spacing, in a map of 838 x 649 (the 1200x780 window).
+ const make=(area,extra={})=>{
+  class Popup{static include(more){Object.assign(this.prototype,more);}}
+  Popup.prototype._updateLayout=function(){this._contentNode.style.width=`${this.options.minWidth}px`;};
+  const hooks=[],classes=()=>{const set=new Set();return {set,add:(...n)=>n.forEach(x=>set.add(x)),remove:(...n)=>n.forEach(x=>set.delete(x)),toggle:(n,on)=>{on?set.add(n):set.delete(n);}};};
+  UI.sizePopups({Popup,Map:{addInitHook:(fn)=>hooks.push(fn)}});
+  const popup=new Popup(),node={style:{},classList:classes(),scrollTop:7,attributes:{},setAttribute(n,v){this.attributes[n]=v;},removeAttribute(n){delete this.attributes[n];if(n==='tabindex')delete this.tabIndex;},
+   get offsetWidth(){return parseInt(this.style.width);},get scrollHeight(){return Math.ceil(area*(this.classList.set.has('popup-tight')?.8:1)*(this.classList.set.has('popup-snug')?.87:1)/this.offsetWidth);}};
+  const box={classList:classes()};Object.assign(popup,{_contentNode:node,_container:{offsetWidth:0},options:UI.popupOptions({minWidth:380,...extra}),_map:{getSize:()=>({x:838,y:649}),getContainer:()=>box}});
+  popup._updateLayout();return {width:node.offsetWidth,node,tight:node.classList.set.has('popup-tight'),snug:node.classList.set.has('popup-snug'),over:box.classList.set.has('popup-over-controls'),popup,box,hooks};
+ };
+ const room=UI.popupRoom({x:838,y:649},UI.popupOptions());assert.deepEqual(room,{width:750,height:481});
+ assert.deepEqual(UI.popupRoom({x:200,y:200},UI.popupOptions()),{width:246,height:160});
+ let p=make(380*400);assert.deepEqual([p.width,p.tight,p.over],[380,false,false]);assert.equal(p.node.style.maxHeight,'481px');assert.equal(p.node.tabIndex,undefined);assert.equal(p.node.scrollTop,7);
+ p=make(500*481);assert.deepEqual([p.width,p.tight],[500,false],'no wider than it needs');
+ p=make(620*560);assert.deepEqual([p.tight,p.over],[true,false]);assert.ok(p.node.scrollHeight<=481);
+ p=make(620*680);assert.deepEqual([p.tight,p.over,p.snug],[true,true,false]);assert.deepEqual(p.popup.options.autoPanPaddingTopLeft,[24,10]);assert.ok(p.node.scrollHeight<=573);
+ p=make(620*780);assert.deepEqual([p.over,p.snug],[true,true]);assert.ok(p.node.scrollHeight<=573);
+ p=make(620*1200);assert.deepEqual([p.width,p.snug],[620,false],'long text scrolls at its normal size');assert.equal(p.node.tabIndex,0);assert.equal(p.node.attributes.role,'region');
+ // Laid out again with less text, the same popup gives the room back.
+ p=make(620*680);Object.defineProperty(p.node,'scrollHeight',{get:()=>300});p.popup._updateLayout();
+ assert.equal(p.box.classList.set.has('popup-over-controls'),false);assert.deepEqual(p.popup.options.autoPanPaddingTopLeft,[24,60]);assert.equal(p.node.classList.set.has('popup-tight'),false);
+ // A chosen width is kept, and a map without bars has none to replace.
+ p=make(320*2000,{minWidth:320,fixedWidth:true,overControls:false});assert.deepEqual([p.width,p.over],[320,false]);assert.equal(p.hooks.length,1);
+});
+test('a dialog that only just overflows is drawn slightly smaller, and a longer one scrolls at full size',()=>{
+ const before=globalThis.getComputedStyle;globalThis.getComputedStyle=(n)=>({overflowY:n.overflowY});
+ try{
+  const make=(height)=>{const set=new Set(),card={overflowY:'hidden',classList:{add:(n)=>set.add(n),remove:(n)=>set.delete(n)}};card.children=[{overflowY:'visible',scrollHeight:900,clientHeight:100},{overflowY:'auto',clientHeight:500,get scrollHeight(){return Math.max(500,Math.round(height*(set.has('panel-snug')?.93:1)));}}];UI.fitPanel(card);return set.has('panel-snug');};
+  assert.deepEqual([make(480),make(520),make(700)],[false,true,false]);
+ }finally{globalThis.getComputedStyle=before;}
+ assert.match(readFileSync('app.js','utf8'),/UI\.fitPanels\(/);
+});
+test('an open popup is sized again when its text or its map changes size, and stops watching when it closes',()=>{
+ const before=globalThis.ResizeObserver;let notify,stopped=0;globalThis.ResizeObserver=class{constructor(fn){notify=fn;}observe(){}disconnect(){stopped++;}};
+ try{
+  class Popup{static include(more){Object.assign(this.prototype,more);}}let hook;UI.sizePopups({Popup,Map:{addInitHook:(fn)=>{hook=fn;}}});
+  const events={},removed=[],map={on(name,fn){events[name]=fn;},getContainer:()=>({classList:{remove:(n)=>removed.push(n)}})};hook.call(map);
+  const content={offsetHeight:200,isConnected:true};let fits=0,shown=content;const popup={getElement:()=>({querySelector:()=>shown}),fit(){fits++;}};
+  events.popupopen({popup});notify();assert.equal(fits,0,'nothing changed yet');content.offsetHeight=260;notify();assert.equal(fits,1);notify();assert.equal(fits,1);
+  events.resize();assert.equal(fits,2);
+  // Replaced text is watched in place of the old text.
+  const next={offsetHeight:300,isConnected:true};shown=next;content.isConnected=false;popup.watchContent();notify();assert.equal(fits,2);next.offsetHeight=340;notify();assert.equal(fits,3);
+  const at=stopped;events.popupclose({popup});assert.equal(stopped,at+1);assert.equal(popup.watchContent,null);assert.deepEqual(removed,['popup-over-controls']);events.resize();assert.equal(fits,3);
+ }finally{globalThis.ResizeObserver=before;}
 });
 test('Layers shows the selected map event and its Clear button first, and popup × stays readable over scrolled text',()=>{
  const html=readFileSync('index.html','utf8');assert.match(html,/<div class="layers-body">\s*<div class="selected-row" id="selectedHazardRow" hidden>/);

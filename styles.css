@@ -538,12 +538,7 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 #warningAreaMap .leaflet-control-zoom { border: 1px solid var(--popup-line); border-radius: 0; box-shadow: var(--shadow); }
 #warningAreaMap .leaflet-control-zoom a { width: 34px; height: 34px; line-height: 34px; border-radius: 0; background: var(--popup-bg); color: var(--popup-text); border-color: var(--popup-line); }
 #warningAreaMap .leaflet-control-zoom a:hover { background: var(--popup-surface); }
-#warningAreaMap .leaflet-popup-content { max-width: calc(100vw - 92px); }
-/* Warning popups: the viewer picks Small, Medium or Large; the popup is the only scroll area. */
-#warningAreaMap .leaflet-popup[data-size="small"] .leaflet-popup-content { max-height: min(360px, calc(100dvh - 300px)); }
-#warningAreaMap .leaflet-popup[data-size="medium"] .leaflet-popup-content { max-height: min(600px, calc(100dvh - 260px)); }
-#warningAreaMap .leaflet-popup[data-size="large"] .leaflet-popup-content { max-height: calc(100dvh - 200px); }
-.warning-popup-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-right: 30px; }
+.warning-popup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-right: 30px; }
 .warning-popup-size { display: inline-flex; border: 1px solid var(--popup-line); overflow: hidden; }
 .hazard-popup .warning-popup-size button { padding: 3px 9px; border: 0; border-radius: 0; background: transparent; color: var(--popup-text); font-size: 12px; font-weight: 700; }
 .hazard-popup .warning-popup-size button + button { border-left: 1px solid var(--popup-line); }
@@ -554,7 +549,7 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 .warning-popup-section > summary::before { content: "▸"; color: var(--popup-muted); }
 .warning-popup-section[open] > summary::before { content: "▾"; }
 .warning-popup-section > summary:hover { background: color-mix(in srgb, var(--popup-text) 6%, transparent); }
-.warning-popup-section > p { margin: 0; padding: 0 12px 12px; color: var(--popup-text); font-size: calc(14px * var(--reading-scale)); line-height: 1.6; }
+.hazard-popup .warning-popup-section > p { margin: 0; padding: 0 12px 12px; color: var(--popup-text); font-size: calc(14px * var(--reading-scale)); line-height: 1.6; }
 #warningAreaMap .leaflet-control-attribution { background: rgba(255,255,255,.92); color: #222; }
 #warningAreaMap .leaflet-control-attribution a { color: #0b4f9e; }
 .warning-area-label { background: #fff; color: #111; border: 1px solid #333; font: 600 12px system-ui, sans-serif; white-space: normal; }
@@ -576,11 +571,12 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 .warning-area-badge { justify-self: start; padding: 2px 7px; font-weight: 800; letter-spacing: .03em; }
 
 /* About, shortcuts and appearance dialogs. */
-.about-dialog-card { width: min(480px, calc(100vw - 32px)); gap: 12px; }
+.about-dialog-card { width: min(640px, calc(100vw - 32px)); gap: var(--trim, 12px); }
 .about-dialog-card h2 { margin-top: 4px; }
-.about-content { overflow-y: auto; min-height: 0; max-height: 42vh; padding-right: 8px; }
-.about-content h3 { font-size: var(--font-md); margin: 14px 0 0; }
-.update-check { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 11px 14px; padding: 13px; background: var(--surface); border: 1px solid var(--rule); }
+.about-content { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+.about-content h3 { font-size: var(--font-md); margin: 12px 0 0; }
+.about-content p { margin: 8px 0; }
+.update-check { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--trim, 11px) 14px; padding: var(--trim, 13px) 13px; background: var(--surface); border: 1px solid var(--rule); }
 .update-copy { display: grid; gap: 3px; min-width: 0; }
 .update-copy strong { font-size: var(--font-sm); }
 .update-copy > span:last-child { color: var(--text-secondary); font-size: var(--font-xs); line-height: 1.5; }
@@ -604,35 +600,35 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 .shortcut-list dt { text-align: right; }
 .shortcut-list dd { margin: 0; color: var(--text-secondary); }
 
-.theme-dialog-card { width: min(620px, calc(100vw - 32px)); height: min(760px, calc(100dvh - 32px)); overflow: hidden; padding: 18px; }
-.theme-dialog-heading { display: grid; gap: 8px; flex: 0 0 auto; border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
+.theme-dialog-card { width: min(620px, calc(100vw - 32px)); overflow: hidden; padding: 18px; }
+.theme-dialog-heading { display: grid; gap: var(--trim, 8px); flex: 0 0 auto; border-bottom: 1px solid var(--rule); padding-bottom: var(--trim, 12px); }
 .theme-dialog-heading p { margin: 0; font-size: var(--font-xs); }
 .theme-dialog-content { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 6px 12px 0; }
-.appearance-section { padding: 14px 0; border-bottom: 1px solid var(--rule); display: grid; gap: 10px; }
+.appearance-section { padding: calc(var(--gap, 10px) + 4px) 0; border-bottom: 1px solid var(--rule); display: grid; gap: var(--gap, 10px); }
 .appearance-section:last-child { border-bottom: 0; }
 .appearance-section h3 { margin: 0; font-size: var(--font-md); }
 .appearance-section p { margin: 0; }
 .reading-control { display: grid; grid-template-columns: 130px minmax(0, 240px); gap: 12px; align-items: center; font-size: var(--font-sm); }
 .theme-intro { max-width: 520px; font-size: var(--font-xs) !important; }
 .theme-source { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.theme-source-button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 52px; padding: 9px 11px; }
+.theme-source-button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 46px; padding: var(--trim, 9px) 11px; }
 .theme-source-button span { font-size: var(--font-sm); }
 .theme-source-button small { font-family: var(--font-body); color: var(--text-secondary); font-size: var(--font-xs); font-weight: 400; }
 .theme-source-button.active small { color: var(--text); }
 .theme-source-button.active { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 12%, var(--surface)); box-shadow: inset 0 -2px var(--violet); }
 .palette-grid { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--rule); }
-.palette-grid label { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 8px 10px; border-bottom: 1px solid var(--rule); color: var(--text-secondary); font-size: var(--font-xs); font-weight: 700; }
+.palette-grid label { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--row, 44px); padding: 4px 10px; border-bottom: 1px solid var(--rule); color: var(--text-secondary); font-size: var(--font-xs); font-weight: 700; }
 .palette-grid label:nth-child(odd) { border-right: 1px solid var(--rule); }
 .palette-grid label:nth-last-child(-n + 2) { border-bottom: 0; }
 .palette-grid.system-locked input { pointer-events: none; opacity: .58; }
 .color-field { display: flex; align-items: center; gap: 7px; }
 .color-field input[type="color"] { width: 25px; height: 22px; padding: 0; border: 1px solid var(--line-bright); background: transparent; cursor: pointer; }
-.color-field output { width: 62px; color: var(--text); font: 700 var(--font-xs) var(--font-mono); text-transform: uppercase; }
+.color-field output { width: calc(62px * var(--reading-scale)); color: var(--text); font: 700 var(--font-xs) var(--font-mono); text-transform: uppercase; }
 .map-appearance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .appearance-control:last-child { grid-column: 1 / -1; }
 .appearance-control .range-ticks { margin-top: 3px; }
-.theme-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--rule); padding-top: 12px; }
-.theme-actions button { flex: 1 1 200px; min-height: 38px; padding: 8px; white-space: normal; margin: 0; }
+.theme-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--rule); padding-top: var(--trim, 12px); }
+.theme-actions button { flex: 1 1 200px; min-height: 34px; padding: 8px; white-space: normal; margin: 0; }
 
 /* ---------- Map popups (opaque, palette-derived) ---------- */
 /* New-strike flash: uses the newest strike-age colour.
@@ -660,11 +656,13 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 .hazard-popup .leaflet-popup-content-wrapper, .storm-popup .leaflet-popup-content-wrapper { padding: 0; overflow: hidden; }
 .hazard-popup .leaflet-popup-content, .storm-popup .leaflet-popup-content { margin: 0; min-width: 246px; line-height: 1.5; }
 .hazard-popup .leaflet-popup-content p { margin: 10px 0; }
-/* Every map popup stays inside the map: long content scrolls, the × stays put. */
-.hazard-popup .leaflet-popup-content, .storm-popup .leaflet-popup-content { max-height: min(520px, var(--map-popup-max, calc(100dvh - 300px))); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--popup-line) transparent; }
+/* sizePopups() gives each popup the height of its text, up to the clear part of the map. The × stays put if it scrolls. */
+.hazard-popup .leaflet-popup-content, .storm-popup .leaflet-popup-content { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--popup-line) transparent; }
 .hazard-popup a, .storm-popup a { color: var(--popup-accent-bright); }
 /* Scrolled popup text passes under the opaque × rather than showing through it. */
 .hazard-popup a.leaflet-popup-close-button, .storm-popup a.leaflet-popup-close-button { top: 6px; right: 6px; width: 28px; height: 28px; color: var(--popup-text); font-size: 18px; line-height: 28px; z-index: 1; background: var(--popup-bg); box-shadow: 0 0 0 4px var(--popup-bg); }
+/* Below the coloured bar, which it would otherwise cut into. */
+.hazard-popup a.leaflet-popup-close-button { top: 11px; }
 .hazard-popup button, .storm-popup button {
   color: var(--popup-text); background: var(--popup-surface); border: 1px solid var(--edge); padding: 6px 12px; font-size: 13px; line-height: 1.4;
 }
@@ -687,11 +685,34 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 .flood-map-badge { display: inline-block; padding: 3px 8px; margin-right: 15px; border: 1px solid var(--flood-accent); color: var(--flood-accent); font-size: 12px; font-weight: 700; }
 .flood-map-title { margin: 12px 0 6px; color: var(--popup-text); font-size: 17px; line-height: 1.35; }
 .flood-map-location { color: var(--popup-muted); font-size: 12px; margin: 0 0 14px; }
-.flood-map-message { max-height: min(220px, 30vh); overflow-y: auto; white-space: pre-wrap; overscroll-behavior: contain; padding: 12px; background: var(--popup-surface); border: 1px solid var(--popup-line); font-family: var(--font-body); font-size: calc(15px * var(--reading-scale)); line-height: 1.65; }
+.flood-map-message { white-space: pre-wrap; padding: 12px; background: var(--popup-surface); border: 1px solid var(--popup-line); font-family: var(--font-body); font-size: calc(15px * var(--reading-scale)); line-height: 1.65; }
 .flood-map-note { color: var(--popup-muted); font-size: 11px; }
 .flood-map-provider { display: block; padding-top: 12px; border-top: 1px solid var(--rule); font-size: 13px; }
 .flood-map-time, .flood-map-attribution { margin: 6px 0; color: var(--popup-muted); font-size: calc(12px * var(--reading-scale)); line-height: 1.5; }
 .flood-map-link { display: inline-block; margin: 10px 12px 0 0; font-size: 12px; font-weight: 700; }
+/* Closer spacing, for a popup whose text does not fit the map at any width. */
+.popup-tight .flood-map-card { padding: 12px 14px; }
+.popup-snug > * { zoom: .93; }
+.hazard-popup .popup-tight p { margin: 5px 0; }
+.popup-tight .flood-map-title { margin: 6px 0 4px; font-size: 16px; }
+.popup-tight .flood-map-badge + .flood-map-title { display: inline; line-height: 1.6; }
+.hazard-popup .popup-tight .flood-map-location { margin: 2px 0 6px; }
+.popup-tight .flood-map-message { padding: 7px 10px; line-height: 1.45; }
+.popup-tight .flood-map-provider { padding-top: 6px; }
+.popup-tight .flood-map-link { margin-top: 2px; }
+.popup-tight .warning-popup-section { margin: 6px 0; }
+.popup-tight .warning-popup-section > summary { padding: 5px 10px; }
+.hazard-popup .popup-tight .warning-popup-section > p { margin: 0; padding: 0 10px 7px; line-height: 1.45; }
+.popup-tight .warning-validity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding-top: 6px; padding-bottom: 6px; }
+.popup-tight .warning-validity-status { flex-basis: 100%; }
+/* A popup that needs the whole map: its bars return when it closes. The map credit always stays. */
+.map-panel:has(.popup-over-controls) :is(.layers-panel, .legend, .latest-strip) { visibility: hidden; }
+.map-panel:has(.popup-over-controls) .map-credit { bottom: 12px; }
+.popup-tight .strike-popup-content { gap: 4px; padding: 10px 13px; }
+.storm-popup .popup-tight p { margin: 2px 0; }
+
+/* A dialog or panel that would otherwise scroll by only a few pixels. */
+.panel-snug > * { zoom: .93; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1420px) {
@@ -717,6 +738,33 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
   .legend { bottom: calc(54px + 50px * var(--reading-scale)); }
   .toast-stack { right: 336px; }
 }
+/* Shorter windows get a wider About, and Appearance in two columns, which fit without scrolling. */
+@media (max-height: 790px) {
+  .about-dialog-card { width: min(860px, calc(100vw - 32px)); }
+}
+@media (max-height: 1090px) and (min-width: 860px) {
+  .theme-dialog-card { width: min(1000px, calc(100vw - 32px)); }
+  .theme-dialog-content { display: grid; grid-template: "reading colours" auto "map colours" 1fr / minmax(0, 1fr) minmax(0, 1.15fr); column-gap: 24px; padding-bottom: 0; }
+  .theme-dialog-content > :nth-child(1) { grid-area: reading; }
+  .theme-dialog-content > :nth-child(2) { grid-area: colours; border-bottom: 0; }
+  .theme-dialog-content > :nth-child(3) { grid-area: map; }
+  .theme-dialog-content .appearance-section { align-content: start; }
+}
+/* The legend would sit on a popup in a small map; it returns when the popup closes. */
+@media (max-height: 690px), (max-width: 980px) {
+  .map-panel:has(.leaflet-popup) .legend { visibility: hidden; }
+  .theme-dialog-card { --row: 32px; --gap: 5px; --trim: 6px; padding: 12px 16px; }
+  .about-dialog-card { --trim: 8px; padding: 12px 18px; }
+  .layers-panel[open] { width: min(520px, calc(100% - 80px)); }
+  .layers-body { grid-template-columns: 1fr 1fr; }
+  .layers-body > :not(.layer-row) { grid-column: 1 / -1; }
+}
+[data-larger-text] .map-panel:has(.leaflet-popup) .legend { visibility: hidden; }
+[data-larger-text] .theme-dialog-card { width: min(1120px, calc(100vw - 32px)); --row: 32px; --gap: 5px; --trim: 6px; }
+[data-larger-text] .about-dialog-card { width: min(1000px, calc(100vw - 32px)); --trim: 8px; }
+[data-larger-text] .layers-panel[open] { width: min(520px, calc(100% - 80px)); }
+[data-larger-text] .layers-body { grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+[data-larger-text] .layers-body > :not(.layer-row) { grid-column: 1 / -1; }
 @media (max-height: 690px) {
   .stat-card > strong { font-size: calc(21px * var(--reading-scale)); }
 }

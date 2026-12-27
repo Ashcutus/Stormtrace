@@ -38,13 +38,13 @@
     let map=null,layer=null,timer=null,signature='',updates=[],highlighted=null,pinned=null,pending=null;const levels=new Set(Object.keys(colours));const features=new Map();
     const source=C.getSource(ID),ctrl=new globalThis.StormtraceWarnings.WarningController({id:ID,endpoint:'/api/hazards?source='+ID,interval:source.expectedUpdateInterval,validate:valid,onChange:render});
     $('warningMapAttribution').textContent=source.attribution;
-    // Popup size is the viewer's choice and is remembered. Content scrolls in one place:
-    // the popup itself, with collapsible sections rather than a scroll box inside it.
-    const SIZES={small:{label:'S',name:'Small',width:320},medium:{label:'M',name:'Medium',width:440},large:{label:'L',name:'Large',width:620}},SIZE_KEY='stormtrace:warning-popup-size',sizeButtons=new Set();
+    // A popup takes the size of its text unless the viewer chooses a width, which is remembered. Content scrolls in one
+    // place: the popup itself, with collapsible sections rather than a scroll box inside it.
+    const SIZES={auto:{label:'Auto',name:'Automatic',width:440},small:{label:'S',name:'Small',width:320},medium:{label:'M',name:'Medium',width:440},large:{label:'L',name:'Large',width:620}},SIZE_KEY='stormtrace:warning-popup-size',sizeButtons=new Set();
     const storage=()=>globalThis.StormtracePlatform?.settingsStorage;
-    let popupSize=(()=>{try{const v=storage()?.getItem(SIZE_KEY);return Object.hasOwn(SIZES,v)?v:'medium';}catch{return 'medium';}})();
-    function sizeOptions(){const width=SIZES[popupSize].width;return {minWidth:width,maxWidth:width};}
-    function applySize(popup){if(!popup)return;Object.assign(popup.options,sizeOptions());const el=popup.getElement?.();if(el)el.dataset.size=popupSize;if(popup.isOpen?.())popup.update();}
+    let popupSize=(()=>{try{const v=storage()?.getItem(SIZE_KEY);return Object.hasOwn(SIZES,v)?v:'auto';}catch{return 'auto';}})();
+    function sizeOptions(){const width=SIZES[popupSize].width;return {minWidth:width,maxWidth:width,fixedWidth:popupSize!=='auto'};}
+    function applySize(popup){if(!popup)return;Object.assign(popup.options,sizeOptions());popup.fit?.();}
     function setPopupSize(size){
       if(!Object.hasOwn(SIZES,size))return;popupSize=size;try{storage()?.setItem(SIZE_KEY,size);}catch{/* the choice still applies this session */}
       for(const button of sizeButtons)button.setAttribute('aria-pressed',String(button.dataset.popupSize===size));
@@ -102,7 +102,7 @@
       if(!map)return;
       if(next===signature){focusPending(target,s);return;}
       signature=next;updates=[];features.clear();layer.clearLayers();sizeButtons.clear();
-      for(const r of records){const p=r.domainPayload,geo=globalThis.L.geoJSON(r.geometry,{style:{color:colours[p.badge],fillColor:colours[p.badge],fillOpacity:.4,weight:2}});geo.bindTooltip(p.badge+' · '+p.title,{permanent:true,direction:'center',className:'warning-area-label'});geo.bindPopup(popup(r),UI.popupOptions({className:'hazard-popup flood-map-popup warning-area-popup',...sizeOptions()}));geo.on('popupopen',e=>applySize(e.popup));geo.on('mouseover',()=>highlight(r.id)).on('mouseout',()=>highlight(null)).on('popupclose',()=>{if(pinned===r.id){pinned=null;highlight(null);}});layer.addLayer(geo);features.set(r.id,geo);}
+      for(const r of records){const p=r.domainPayload,geo=globalThis.L.geoJSON(r.geometry,{style:{color:colours[p.badge],fillColor:colours[p.badge],fillOpacity:.4,weight:2}});geo.bindTooltip(p.badge+' · '+p.title,{permanent:true,direction:'center',className:'warning-area-label'});geo.bindPopup(popup(r),UI.popupOptions({className:'hazard-popup flood-map-popup warning-area-popup',autoPanPaddingTopLeft:[56,12],autoPanPaddingBottomRight:[16,24],overControls:false,...sizeOptions()}));geo.on('mouseover',()=>highlight(r.id)).on('mouseout',()=>highlight(null)).on('popupclose',()=>{if(pinned===r.id){pinned=null;highlight(null);}});layer.addLayer(geo);features.set(r.id,geo);}
       UI.keyed($('warningMapList'),records,(parent,r)=>{
         const p=r.domainPayload,button=UI.text(parent,'button','','mini-button warning-area-button');button.type='button';button.dataset.warningId=r.id;button.style.setProperty('--warning-colour',colours[p.badge]);
         const badge=UI.text(button,'span',p.badge+' · '+p.title,'warning-area-badge');badge.style.background=colours[p.badge];badge.style.color=p.badge==='RED'?'#fff':'#000';

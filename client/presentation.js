@@ -111,16 +111,94 @@
     if (!globalThis.maplibregl?.Map || !globalThis.L?.maplibreGL) return false;
     try { return Boolean(document.createElement('canvas').getContext('webgl2')); } catch { return false; }
   }
-  const POPUP_PAD_TOP = 76, POPUP_PAD_BOTTOM = 84;
+  const POPUP_PAD_TOP = 60, POPUP_PAD_BOTTOM = 84, POPUP_WIDEST = 620;
+  const OVER_CONTROLS = { autoPanPaddingTopLeft: [24, 10], autoPanPaddingBottomRight: [64, 42] };
   // One popup behaviour for every map layer: same surface, width, and auto-pan
   // clearance from the map's overlays (Layers, controls and the strike strip).
   function popupOptions(extra = {}) {
-    return { className: 'hazard-popup flood-map-popup', maxWidth: 380, minWidth: 280, autoPan: true, autoPanPaddingTopLeft: [24, POPUP_PAD_TOP], autoPanPaddingBottomRight: [64, POPUP_PAD_BOTTOM], ...extra };
+    return { className: 'hazard-popup flood-map-popup', maxWidth: 380, minWidth: 280, autoPan: true, autoPanPaddingTopLeft: [24, POPUP_PAD_TOP], autoPanPaddingBottomRight: [64, POPUP_PAD_BOTTOM], overControls: true, ...extra };
   }
-  // Scrollable popup content height that fits between the auto-pan paddings,
-  // leaving room for the popup tip and its offset from the anchor.
-  function popupMaxHeight(mapHeight) {
-    return Math.max(160, Math.floor(mapHeight - POPUP_PAD_TOP - POPUP_PAD_BOTTOM - 32));
+  // The space for a popup's text: the map less the auto-pan paddings, with 24px
+  // of its height for the popup's tip and borders.
+  function popupRoom(map, { autoPanPaddingTopLeft: [left, top], autoPanPaddingBottomRight: [right, bottom] }) {
+    return { width: Math.max(246, Math.floor(map.x - left - right)), height: Math.max(160, Math.floor(map.y - top - bottom - 24)) };
+  }
+  /** The narrowest width at which the text needs no scrolling, or the widest allowed if none is enough. */
+  function popupWidth(start, widest, room, heightAt) {
+    let width = start;
+    while (width < widest && heightAt(width) > room) width = Math.min(widest, width + 20);
+    return width;
+  }
+  /**
+   * Every popup on every map takes the size of its text. It grows as tall as the clear part of the map, then wider, then
+   * closes up its spacing, then takes the place of the bars over the map until it closes. Text that is only just too long
+   * is drawn a little smaller. It scrolls only when all of that is not enough. `fixedWidth` keeps a width the viewer chose; `overControls` says that this map has such bars.
+   */
+  function sizePopups(L) {
+    if (!L?.Popup || L.Popup.prototype.fit) return;
+    const layout = L.Popup.prototype._updateLayout;
+    L.Popup.include({
+      _updateLayout() {
+        const node = this._contentNode, scrolled = node.scrollTop;
+        node.style.maxHeight = 'none'; node.classList.remove('popup-tight', 'popup-snug');
+        layout.call(this);
+        const clear = this._clearPadding ||= { autoPanPaddingTopLeft: this.options.autoPanPaddingTopLeft, autoPanPaddingBottomRight: this.options.autoPanPaddingBottomRight };
+        let room = popupRoom(this._map.getSize(), Object.assign(this.options, clear));
+        const start = Math.min(node.offsetWidth, room.width), widest = this.options.fixedWidth ? start : Math.max(start, Math.min(POPUP_WIDEST, room.width));
+        const heightAt = (width) => { node.style.width = `${width}px`; return node.scrollHeight; };
+        const overflows = () => heightAt(popupWidth(start, widest, room.height, heightAt)) > room.height;
+        let scrolls = overflows();
+        if (scrolls) { node.classList.add('popup-tight'); scrolls = overflows(); }
+        const over = scrolls && Boolean(this.options.overControls);
+        if (over) { room = popupRoom(this._map.getSize(), Object.assign(this.options, OVER_CONTROLS)); scrolls = overflows(); }
+        if (scrolls) { node.classList.add('popup-snug'); scrolls = overflows(); if (scrolls) { node.classList.remove('popup-snug'); overflows(); } }
+        this._map.getContainer().classList.toggle('popup-over-controls', over);
+        node.style.maxHeight = `${room.height}px`;
+        node.scrollTop = scrolled;
+        // Text that does scroll can be reached and moved with the keyboard.
+        if (scrolls) { node.tabIndex = 0; node.setAttribute('role', 'region'); node.setAttribute('aria-label', 'Details'); }
+        else for (const name of ['tabindex', 'role', 'aria-label']) node.removeAttribute(name);
+        this._containerWidth = this._container.offsetWidth;
+        this.watchContent?.();
+      },
+      /** Sizes an open popup again and moves it into view, without replacing its content as update() would. */
+      fit() { if (this._map && this.isOpen()) { this._updateLayout(); this._updatePosition(); this._adjustPan(); } },
+    });
+    L.Map.addInitHook(function () {
+      let open = null, watcher = null;
+      this.on('popupopen', ({ popup }) => {
+        watcher?.disconnect(); open = popup; watcher = null;
+        if (!globalThis.ResizeObserver) return;
+        // Text can still arrive, unfold or be replaced after the popup has opened.
+        let content = null, height = 0;
+        watcher = new ResizeObserver(() => { if (content?.isConnected && content.offsetHeight !== height) { popup.fit(); height = content.offsetHeight; } });
+        popup.watchContent = () => {
+          const current = popup.getElement?.()?.querySelector('.leaflet-popup-content > *') || null;
+          if (current === content) return;
+          watcher.disconnect(); content = current;
+          if (content) { height = content.offsetHeight; watcher.observe(content); }
+        };
+        popup.watchContent();
+      });
+      this.on('popupclose', ({ popup }) => { if (popup === open) { watcher?.disconnect(); popup.watchContent = open = watcher = null; this.getContainer().classList.remove('popup-over-controls'); } });
+      this.on('resize', () => open?.fit());
+    });
+  }
+  /** Draws a dialog or panel a little smaller when that saves it from scrolling by a few pixels. Longer content scrolls at full size. */
+  function fitPanel(panel) {
+    const overflows = () => [panel, ...panel.children].some((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight);
+    panel.classList.remove('panel-snug');
+    if (!overflows()) return;
+    panel.classList.add('panel-snug');
+    if (overflows()) panel.classList.remove('panel-snug');
+  }
+  /** Fits each panel when it opens, when its content changes and when the window is resized. */
+  function fitPanels(panels) {
+    if (!globalThis.ResizeObserver) return;
+    const visible = (panel) => panel.getClientRects().length > 0;
+    const watcher = new ResizeObserver((entries) => { for (const panel of new Set(entries.map((entry) => entry.target.closest('.dialog-card, .layers-panel')))) if (panel && visible(panel)) fitPanel(panel); });
+    for (const panel of panels) for (const node of [panel, ...panel.children]) watcher.observe(node);
+    globalThis.addEventListener('resize', () => { for (const panel of panels) if (visible(panel)) fitPanel(panel); });
   }
   // Lowest zoom at which the Web Mercator world (256px tall at zoom 0) is at
   // least as tall as the map, so no empty band shows beyond the poles.
@@ -177,5 +255,5 @@
     };archive.renderArchive();
   }
   function matches(r, query) { return !query || JSON.stringify([r.sourceAuthority,r.domainPayload.title,r.domainPayload.headline,r.domainPayload.place,r.domainPayload.classification,r.domainPayload.status,r.domainPayload.centre,r.domainPayload.county,r.domainPayload.riverOrSea,r.domainPayload.badge,r.kind,r.domainPayload.classificationLabel,r.domainPayload.affectedAreas,r.domainPayload.areas,r.domainPayload.weatherTypes,r.domainPayload.details]).toLowerCase().includes(query); }
-  globalThis.StormtraceUI={date,time,fixedUkDate,setTimeZone,timeZone,depth,text,keyed,healthMessage,sourceStatus,popupHealth,refreshPopupHealth,scrollTo,cardActions,validity,validityStatus,ukPeriod,popupOptions,popupMaxHeight,worldMinZoom,showOnMap,vectorMapAvailable,reducedMotion,flyOptions,collection,archiveView,matches};
+  globalThis.StormtraceUI={date,time,fixedUkDate,setTimeZone,timeZone,depth,text,keyed,healthMessage,sourceStatus,popupHealth,refreshPopupHealth,scrollTo,cardActions,validity,validityStatus,ukPeriod,popupOptions,popupRoom,popupWidth,sizePopups,fitPanel,fitPanels,worldMinZoom,showOnMap,vectorMapAvailable,reducedMotion,flyOptions,collection,archiveView,matches};
 })();
