@@ -32,20 +32,32 @@ def normalize_overlay(payload, provider, source_url, fetched_at, updated_at=None
 
 class MapOverlayProvider:
     def __init__(self, opener=None, clock=lambda:int(time.time()*1000)):
-        self.opener=opener or build_opener(NoRedirect()).open; self.clock=clock; self.cache={}; self.lock=threading.Lock()
+        self.opener=opener or build_opener(NoRedirect()).open; self.clock=clock; self.cache={}; self.busy={}; self.lock=threading.Lock()
     def json(self,url):
         with self.opener(Request(url),timeout=15) as response:
             body=response.read(2000001)
             if len(body)>2000000: raise EarthquakeError()
             return json.loads(body)
     def resource(self,key,work):
-        with self.lock:
+        def held():
             previous=self.cache.get(key)
-            if previous and self.clock()-previous[0]<900000: return json.loads(json.dumps(previous[1]))
-            value=work()
-            if len(self.cache)>=CACHE_SIZE: del self.cache[next(iter(self.cache))]
-            self.cache[key]=(self.clock(),value)
-            return value
+            return json.loads(json.dumps(previous[1])) if previous and self.clock()-previous[0]<900000 else None
+        with self.lock:
+            value=held()
+            if value is not None: return value
+            gate=self.busy.setdefault(key,threading.Lock())
+        # Only requests for the same area wait for each other; a slow one does not hold up the rest.
+        with gate:
+            try:
+                with self.lock: value=held()
+                if value is not None: return value
+                value=work()
+                with self.lock:
+                    if len(self.cache)>=CACHE_SIZE: del self.cache[next(iter(self.cache))]
+                    self.cache[key]=(self.clock(),value)
+                return value
+            finally:
+                with self.lock: self.busy.pop(key,None)
     def flood(self,id):
         if not isinstance(id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',id): raise EarthquakeError()
         url=f'https://environment.data.gov.uk/flood-monitoring/id/floodAreas/{id}/polygon'

@@ -106,7 +106,7 @@ from pathlib import Path
 class Provider:
  def current(self):return {**normalize('nhc',json.loads(Path('tests/fixtures/public-hazards/cyclones.json').read_text()),${now}),'health':{'lastSuccessfulFetch':${now}}}
 server.HAZARD_PROVIDERS={'nhc':Provider()}
-h=object.__new__(server.Handler);h.path='/api/hazards?source=nhc';h.send_json=lambda code,body:dict(code=code,body=body)
+h=object.__new__(server.Handler);h.path='/api/hazards?source=nhc';h.headers={};h.send_json=lambda code,body:dict(code=code,body=body)
 print(json.dumps(h.do_GET()))
 `));assert.equal(out.code,200);assert.deepEqual(node.records,out.body.records);assert.deepEqual(node.observations,out.body.observations);
   provider.lastResult=null;broken=true;assert.equal((await fetch(base+'/api/hazards?source=nhc')).status,502);assert.equal((await fetch(base+'/api/health')).status,200);assert.equal((await fetch(base+'/api/hazards?source=__proto__')).status,400);
@@ -204,4 +204,14 @@ assert URLS['usgs-volcano'][1].startswith('https://volcanoes.usgs.gov/hans-publi
 print('ok')
 `], { encoding: 'utf8' }).trim();
   assert.equal(out, 'ok');
+});
+test('source text is read in the encoding it declares',()=>{
+  const out=JSON.parse(python(`
+import json
+from providers.public_hazards import decode
+report='<?xml version="1.0" encoding="%s"?><a>Popocat\u00e9petl \u2013 ash</a>'
+print(json.dumps([decode((report%'ISO-8859-1').encode('cp1252')),decode((report%'UTF-8').encode()),decode(b'\\xef\\xbb\\xbf{"a":"\\xc3\\xa9"}')]))
+`));
+  assert.match(out[0],/Popocatépetl – ash/);assert.match(out[1],/Popocatépetl – ash/);assert.equal(out[2],'{"a":"é"}');
+  assert.throws(()=>python(`from providers.public_hazards import decode\ndecode(b'\\xff\\xfe\\xfa')`));
 });

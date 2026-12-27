@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 import json
 import os
 import re
+import socket
 import time
 import math
 from stormtrace_platform import local_api_key, local_setting, read_omarchy_theme, RadarAdapter, RadarSetup
@@ -32,6 +33,7 @@ REPOSITORY_URL = "https://github.com/Ashcutus/Stormtrace"
 
 
 API_KEY = local_api_key(ROOT)
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HISTORY_PROVIDER = LightningHistoryProvider(API_KEY)
 WARNINGS_PROVIDER = MetOfficeWarningsProvider(local_setting(ROOT, "METOFFICE_WARNINGS_API_KEY"))
 
@@ -71,8 +73,14 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def known_host(self):
+        """Another website can point its own name at this computer; only this computer's names are answered."""
+        try: return HOST not in LOOPBACK or urlparse("http://" + self.headers.get("Host", HOST)).hostname in LOOPBACK
+        except ValueError: return False
+
     def do_POST(self):
         global DIAGNOSTICS_SAMPLE, BAR_ALERT
+        if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         if self.path == "/api/radar/setup":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
             if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
@@ -99,6 +107,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, TypeError, AttributeError): return self.send_json(400, {})
 
     def do_GET(self):
+        if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         parsed = urlparse(self.path)
         if parsed.path == "/api/diagnostics":
             return self.send_json(200, {"enabled": DIAGNOSTICS_ENABLED, "sample": DIAGNOSTICS_SAMPLE if DIAGNOSTICS_ENABLED else None})
@@ -172,6 +181,7 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_HEAD(self):
+        if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         if any(part.startswith(".") for part in unquote(urlparse(self.path).path).split("/")):
             return self.send_json(404, {"error": "Not found"})
         return super().do_HEAD()
@@ -187,7 +197,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
                 "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tiles.openfreemap.org",
-                "connect-src 'self' wss://live2.lightningmaps.org https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
+                "connect-src 'self' https://noaa-goes18.s3.amazonaws.com https://noaa-goes19.s3.amazonaws.com https://view.eumetsat.int https://nominatim.openstreetmap.org https://tiles.openfreemap.org",
                 "font-src 'self'",
                 "worker-src 'self' blob:",
             ]))
@@ -267,7 +277,11 @@ def compare_versions(left, right):
     return (left_parts > right_parts) - (left_parts < right_parts)
 
 
+class Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6 if ":" in HOST else socket.AF_INET
+
+
 if __name__ == "__main__":
-    print(f"Stormtrace ready at http://{HOST}:{PORT}")
+    print(f"Stormtrace ready at http://{f'[{HOST}]' if ':' in HOST else HOST}:{PORT}")
     print("Historical API backfill enabled." if API_KEY else "Using local rolling history (no LIGHTNING_API_KEY set).")
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    Server((HOST, PORT), Handler).serve_forever()

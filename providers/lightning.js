@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const C = globalThis.StormtraceCore;
-  const liveSource = C.getSource("lightningmaps"), historySource = C.getSource("lightning-history");
+  const historySource = C.getSource("lightning-history");
   function normalizeStrike(raw, now = Date.now()) {
     if (!raw || typeof raw !== "object" || raw.lat == null || raw.lon == null) return null;
     const timeValue = raw.time || now;
@@ -11,7 +11,9 @@
     const lat = Number(raw.lat), lon = Number(raw.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(time) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
     const id = String(raw.id ?? `${time}:${lat.toFixed(5)}:${lon.toFixed(5)}`);
-    return { id, time, lat, lon, deviation: Number(raw.dev || raw.mds || raw.deviation || 0), polarity: Number(raw.pol || raw.polarity || 0), ...(raw.provenance ? { provenance: raw.provenance } : {}) };
+    return { id, time, lat, lon, deviation: Number(raw.dev || raw.mds || raw.deviation || 0), polarity: Number(raw.pol || raw.polarity || 0), ...(raw.provenance ? { provenance: raw.provenance } : {}),
+      // A storm cell seen by a satellite: how many flashes, the last of them, and which satellite.
+      ...(raw.satellite && raw.flashes > 0 ? { satellite: String(raw.satellite), flashes: Number(raw.flashes), latest: Math.max(time, Number(raw.latest) || 0) } : {}) };
   }
   function normalizeHistoryFlashes(input) {
     if (!Array.isArray(input)) return [];
@@ -24,40 +26,8 @@
   function withOrigin(strike, source, fetchedAt, upstreamId) { return { ...strike, provenance: C.provenance(source, { fetchedAt, upstreamId, observedAt: strike.time, transformations: ["lightning-normalization-v1"] }) }; }
   function lightningEvent(strike) {
     const origin = strike.provenance;
-    if (!origin) return null; // Legacy cached records have no invented source/fetch timestamps.
+    if (!origin || strike.satellite) return null; // Storm cells change while they are recent and have an archive of their own. Legacy cached records have no invented source/fetch timestamps.
     return C.event({ id: strike.id, kind: "lightning", provider: origin.provider, sourceAuthority: origin.sourceAuthority, observedAt: strike.time, geometry: { type: "Point", coordinates: [strike.lon, strike.lat] }, provenance: origin, domainPayload: { polarity: strike.polarity || 0, deviation: strike.deviation || 0 } });
-  }
-  class LightningMapsProvider {
-    constructor({ now = Date.now, log = () => {} } = {}) { this.id = liveSource.id; this.source = liveSource; this.now = now; this.log = log; this.health = C.health(liveSource.expectedUpdateInterval); this.lastLogAt = null; this.recordsSinceLog = 0; }
-    get url() { return "wss://live2.lightningmaps.org/"; }
-    subscription() { return { v: 24, i: {}, s: false, x: 0, w: 0, tx: 0, tw: 1, a: 4, z: 2, b: true, h: "", l: 1, t: 1, p: [85, 180, -85, -180], r: "A" }; }
-    attempted() { this.health.lastAttemptedFetch = this.now(); }
-    failed(code = "network") { this.health.lastError = new C.ProviderError(code, this.id, "stream").toJSON(); this.health.consecutiveFailures++; this.emit({ operation: "stream", success: false, error: this.health.lastError }); }
-    emit(context) { try { this.log({ provider: this.id, ...context }); } catch { /* logging is optional */ } }
-    message(data) {
-      const started = this.now(); this.attempted();
-      let payload;
-      try { payload = JSON.parse(data); } catch { this.failed("parse"); throw new C.ProviderError("parse", this.id, "stream"); }
-      if (!payload || typeof payload !== "object" || Array.isArray(payload) || (payload.strokes != null && !Array.isArray(payload.strokes))) { this.failed("malformed"); throw new C.ProviderError("malformed", this.id, "stream"); }
-      const records = (payload.strokes || []).map((raw) => {
-        const strike = normalizeStrike(raw, started); if (!strike) return null;
-        const record = withOrigin(strike, liveSource, started, raw.id ?? null);
-        if (!raw.time) { record.provenance.observedAt = null; record.provenance.transformations.push("time-inferred-from-fetch"); }
-        return record;
-      }).filter(Boolean);
-      const rejected = (payload.strokes || []).length - records.length;
-      if (rejected) this.emit({ operation: "normalize", success: false, rejected });
-      if (payload.strokes?.length && !records.length) { this.failed("malformed"); throw new C.ProviderError("malformed", this.id, "stream"); }
-      Object.assign(this.health, { lastSuccessfulFetch: started, available: true, consecutiveFailures: 0, lastError: rejected ? new C.ProviderError("malformed", this.id, "stream").toJSON() : null });
-      if (records.length) this.health.sourceDataTimestamp = Math.max(...records.map((r) => r.time));
-      this.recordsSinceLog += records.length;
-      if (this.lastLogAt == null || started - this.lastLogAt >= 60000) {
-        this.emit({ operation: "stream", duration: this.now() - started, success: !rejected, records: this.recordsSinceLog, sourceTimestamp: this.health.sourceDataTimestamp, freshness: C.freshness(this.health, started) });
-        this.lastLogAt = started; this.recordsSinceLog = 0;
-      }
-      // Heartbeats signal a healthy connection, not newly observed lightning.
-      return { records, receiver: payload.cid ? { viewers: Number(payload.con || 0), name: String(payload.port || "ready") } : null, health: { ...this.health, freshness: C.freshness(this.health, started) } };
-    }
   }
   class LightningHistoryProvider {
     constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), apiKey, now = Date.now, log } = {}) { this.id = historySource.id; this.source = historySource; this.fetch = fetcher; this.apiKey = apiKey; this.runner = new C.ProviderRunner(this.source, { now, log }); this.now = now; }
@@ -89,6 +59,6 @@
     }).filter(Boolean);
   }
   const log = (entry) => { const method = entry.success === false ? "warn" : "debug"; globalThis.console?.[method]?.("Stormtrace provider", entry); };
-  Object.assign(C, { normalizeStrike, normalizeHistoryFlashes, normalizeBackfillResponse, lightningEvent, LightningMapsProvider, LightningHistoryProvider });
-  globalThis.StormtraceProviders = { live: new LightningMapsProvider({ log }), log };
+  Object.assign(C, { normalizeStrike, normalizeHistoryFlashes, normalizeBackfillResponse, lightningEvent, LightningHistoryProvider });
+  globalThis.StormtraceProviders = { log };
 })();

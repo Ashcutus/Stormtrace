@@ -5,11 +5,12 @@ import vm from "node:vm";
 import { historyDatabase, loadApp } from "./helpers/app-harness.js";
 
 const ids = (strikes) => Array.from(strikes, (strike) => strike.id);
-const strike = (id, time, lon = 0) => ({ id: String(id), time, lat: 0, lon });
+const origin = { provider: "lightning-history", sourceAuthority: "test", transformations: [] };
+const strike = (id, time, lon = 0) => ({ id: String(id), time, lat: 0, lon, provenance: origin });
 
 test("late packets keep ordering and avoid traversing or copying the archive prefix", () => {
   const app = loadApp();
-  app.ingestStrikes(Array.from({ length: 30000 }, (_, i) => strike(i, app.now() - 30000 + i)), false, false);
+  app.ingestStrikes(Array.from({ length: 90000 }, (_, i) => strike(i, app.now() - 90000 + i)), false, false);
   let reads = 0;
   const timeline = new Proxy(app.state.strikeTimeline, {
     get(target, key) {
@@ -21,7 +22,7 @@ test("late packets keep ordering and avoid traversing or copying the archive pre
   app.ingestStrikes([strike("late", app.now() - 2.5)], false, false);
   assert.equal(app.state.strikeTimeline, timeline);
   assert.ok(reads < 200, `one late record read ${reads} archive elements`);
-  assert.equal(app.state.strikes.size, 30000);
+  assert.equal(app.state.strikes.size, 90000);
   const active = Array.from(timeline.slice(app.state.strikeTimelineStart));
   assert.equal(active.at(-3).id, "late");
   assert.equal(active[0].id, "1");
@@ -29,14 +30,14 @@ test("late packets keep ordering and avoid traversing or copying the archive pre
 
 test("backfill, equal timestamps, duplicate packets, eviction and compaction retain newest records", () => {
   const app = loadApp();
-  const input = Array.from({ length: 35000 }, (_, i) => strike(i, app.now() - 35000 + Math.floor(i / 2)));
-  app.ingestStrikes(input.slice(30000), false, false);
-  app.ingestStrikes(input.slice(0, 30000), false, false);
+  const input = Array.from({ length: 95000 }, (_, i) => strike(i, app.now() - 95000 + Math.floor(i / 2)));
+  app.ingestStrikes(input.slice(90000), false, false);
+  app.ingestStrikes(input.slice(0, 90000), false, false);
   app.ingestStrikes(input.slice(-100), false, false);
   const active = app.state.strikeTimeline.slice(app.state.strikeTimelineStart);
-  assert.deepEqual(ids(active), ids(input.slice(-30000)));
-  assert.equal(app.state.strikes.size, 30000);
-  for (const cutoff of [app.now() - 40000, app.now() - 30000, app.now() - 20000, app.now()]) {
+  assert.deepEqual(ids(active), ids(input.slice(-90000)));
+  assert.equal(app.state.strikes.size, 90000);
+  for (const cutoff of [app.now() - 40000, app.now() - 60000, app.now() - 20000, app.now()]) {
     assert.equal(app.state.strikeTimeline.length - app.timelineIndexAtOrAfter(cutoff),
       active.filter((row) => row.time >= cutoff).length);
   }
@@ -45,26 +46,26 @@ test("backfill, equal timestamps, duplicate packets, eviction and compaction ret
   assert.equal(app.state.strikes.size, 0);
 });
 
-test("oversized history loads the newest 30000 records, including timestamp ties", async () => {
+test("oversized history loads the newest 90000 records, including timestamp ties", async () => {
   const app = loadApp();
-  const input = Array.from({ length: 31000 }, (_, i) => strike(String(i).padStart(5, "0"), app.now() - 31000 + Math.floor(i / 7)));
+  const input = Array.from({ length: 91000 }, (_, i) => strike(String(i).padStart(5, "0"), app.now() - 91000 + Math.floor(i / 7)));
   const history = historyDatabase(input);
   app.state.db = history.db;
   await app.loadHistory();
-  assert.equal(app.state.loadedHistoryCount, 30000);
-  assert.deepEqual([...app.state.strikes.keys()].sort(), input.slice(-30000).map((row) => row.id));
+  assert.equal(app.state.loadedHistoryCount, 90000);
+  assert.deepEqual([...app.state.strikes.keys()].sort(), input.slice(-90000).map((row) => row.id));
   assert.equal(history.calls.bulk, 1);
   assert.equal(history.calls.cursorCallbacks, 2);
   assert.deepEqual(history.calls.advances, [1000]);
-  assert.equal(history.calls.bulkValues, 30006);
+  assert.equal(history.calls.bulkValues, 90006);
   assert.equal(app.state.lastStrike.time, input.at(-1).time);
 });
 
 test("history overflow by one record and an archive of tied timestamps keep the correct newest keys", async () => {
   for (const tied of [false, true]) {
     const app = loadApp();
-    const input = Array.from({ length: 30001 }, (_, i) => strike(String(i).padStart(5, "0"),
-      app.now() - (tied ? 0 : 30001 - i)));
+    const input = Array.from({ length: 90001 }, (_, i) => strike(String(i).padStart(5, "0"),
+      app.now() - (tied ? 0 : 90001 - i)));
     const history = historyDatabase([strike("expired", app.now() - 25 * 60 * 60 * 1000), ...input]);
     app.state.db = history.db;
     await app.loadHistory();
@@ -72,7 +73,7 @@ test("history overflow by one record and an archive of tied timestamps keep the 
     assert.equal(history.calls.bulk, 1);
     assert.equal(history.calls.cursorCallbacks, 2);
     assert.deepEqual(history.calls.advances, [1]);
-    assert.equal(history.calls.bulkValues, tied ? 30001 : 30000);
+    assert.equal(history.calls.bulkValues, tied ? 90001 : 90000);
   }
 });
 
@@ -90,13 +91,14 @@ test("normal history uses a bulk read and excludes expired records", async () =>
 
 test("live reception starts before cached and provider history finish and preserves early arrivals", async () => {
   const open = {};
-  let providerStarted;
+  let providerStarted, live = 0;
   const providerRequested = new Promise((resolve) => { providerStarted = resolve; });
   let completeProvider;
   const providerResponse = new Promise((resolve) => { completeProvider = resolve; });
   const app = loadApp({
     indexedDB: { open: () => open },
     fetch(url) {
+      if (/amazonaws|eumetsat/.test(url)) { live += 1; return new Promise(() => {}); }
       assert.equal(url, "/api/history?since_minutes=1440");
       providerStarted();
       return providerResponse;
@@ -107,14 +109,12 @@ test("live reception starts before cached and provider history finish and preser
   ], { paused: true });
   open.result = history.db;
   const starting = app.startReceiver();
-  assert.equal(app.sockets.length, 0, "storage opens before receiving live data");
+  assert.equal(live, 0, "storage opens before receiving live data");
   open.onsuccess();
   await new Promise(setImmediate);
-  assert.equal(app.sockets.length, 1, "cached history has not finished yet");
+  assert.ok(live > 0, "cached history has not finished yet");
   assert.equal(app.state.strikes.size, 0);
-  app.sockets[0].onmessage({ data: JSON.stringify({ strokes: [
-    strike("live", app.now()), strike("shared", app.now() - 1),
-  ] }) });
+  app.ingestStrikes([strike("live", app.now()), strike("shared", app.now() - 1)], true);
   assert.equal(app.state.pendingWrites.size, 2, "early live strikes are queued for storage");
   history.resume();
   await providerRequested;
@@ -133,13 +133,14 @@ test("live reception starts before cached and provider history finish and preser
 test("storage failure permits live reception and startup respects a pending pause", async () => {
   for (const paused of [false, true]) {
     const open = {};
-    const app = loadApp({ indexedDB: { open: () => open } });
+    let live = 0;
+    const app = loadApp({ indexedDB: { open: () => open }, fetch: async (url) => { if (/amazonaws|eumetsat/.test(url)) live += 1; return { ok: false }; } });
     const starting = app.startReceiver();
     app.state.monitoringPaused = paused;
     open.onerror();
     await starting;
     assert.equal(app.state.db, null);
-    assert.equal(app.sockets.length, paused ? 0 : 1);
+    assert.equal(live > 0, !paused);
   }
 });
 
@@ -154,7 +155,6 @@ test("demo startup skips real storage, provider history and the live socket", as
   await app.startReceiver();
   assert.equal(databaseOpens, 0);
   assert.equal(requests, 0);
-  assert.equal(app.sockets.length, 0);
   assert.equal(app.state.strikes.size, 760);
   assert.ok([...app.state.strikes.keys()].every((id) => id.startsWith("demo:")));
   assert.equal(app.state.pendingWrites.size, 0);
@@ -188,7 +188,7 @@ test("only fresh live strikes in view flash, within a bounded and self-clearing 
   const flashes = new Set();
   app.state.flashLayer = { addLayer(flash) { flashes.add(flash); }, removeLayer(flash) { flashes.delete(flash); }, clearLayers() { flashes.clear(); } };
   Object.assign(app.bounds, { west: -10, east: 10, south: -10, north: 10 });
-  app.ingestStrikes([strike("fresh", app.now()), strike("stale", app.now() - 61000), strike("offscreen", app.now(), 40)], true, false);
+  app.ingestStrikes([strike("fresh", app.now()), strike("stale", app.now() - 91000), strike("offscreen", app.now(), 40)], true, false);
   assert.deepEqual([...flashes].map((flash) => flash.latlng), [{ lat: 0, lng: 0 }]);
   assert.equal([...flashes][0].options.pane, "strikeFlash");
   assert.equal([...flashes][0].options.interactive, false);
@@ -223,7 +223,7 @@ test("the final burst updates statistics at its deadline without another map ren
   const mapWrites = app.els.visibleCount.writes;
   app.advance(2500);
   assert.ok(app.els.hotspotList.writes > before);
-  assert.match(app.els.hotspotList.innerHTML, /51 strikes/);
+  assert.match(app.els.hotspotList.innerHTML, /51 flashes/);
   assert.equal(app.els.globalRate.textContent, "10");
   assert.equal(app.els.visibleCount.writes, mapWrites);
   assert.equal(app.state.statsTimer, null);
@@ -254,7 +254,7 @@ test("hidden pages cancel visual timers and refresh data once shown", () => {
   app.document.hidden = false;
   app.handleVisibilityChange();
   app.advance(500);
-  assert.match(app.els.hotspotList.innerHTML, /2 strikes/);
+  assert.match(app.els.hotspotList.innerHTML, /2 flashes/);
   assert.equal(app.els.latestLocation.writes, 1);
 });
 
@@ -264,11 +264,11 @@ test("window changes refresh statistics immediately and binary rate counts honor
   app.ingestStrikes(ages.map((age, i) => strike(i, app.now() - age * 60000)), false, false);
   app.advance(0);
   assert.equal(app.els.globalRate.textContent, "1");
-  assert.equal(app.els.rateTrend.textContent, "↑ 200% vs previous 5m");
-  assert.match(app.els.hotspotList.innerHTML, /9 strikes/);
+  assert.equal(app.els.rateTrend.textContent, "↑ 200% in 5 min");
+  assert.match(app.els.hotspotList.innerHTML, /9 flashes/);
   app.selectWindow("60");
   app.advance(0);
-  assert.match(app.els.hotspotList.innerHTML, /11 strikes/);
+  assert.match(app.els.hotspotList.innerHTML, /11 flashes/);
   assert.equal(app.els.globalRate.textContent, "1");
 });
 

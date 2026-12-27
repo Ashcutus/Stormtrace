@@ -25,7 +25,7 @@
     return records.filter((r) => WARNING_RANK[r.domainPayload.badge] != null && r.validTo > now && C.pointInPolygon([point.lon, point.lat], r.geometry))
       .map((r) => ({
         kind: 'warning', id: r.id, rank: WARNING_RANK[r.domainPayload.badge],
-        key: `warning:${r.id}:${r.domainPayload.badge}:${r.observedAt}`,
+        key: `warning:${r.id}:${r.domainPayload.badge}:${r.observedAt}:${r.domainPayload.version ?? ''}:${r.validTo}`,
         title: `${r.domainPayload.badge === 'RED' ? 'Red' : 'Amber'} weather warning at your location`,
         body: `Met Office: ${r.domainPayload.title.toLowerCase()} warning until ${globalThis.StormtraceUI.fixedUkDate(r.validTo)}. Check the Met Office for full details.`,
       }));
@@ -56,49 +56,79 @@
   }
 
   function create({ fetch: fetcher = (...args) => globalThis.fetch(...args), now = Date.now, getLocation, getSettings, notify, onChange = () => {}, storage = globalThis.StormtracePlatform?.settingsStorage, demo = false } = {}) {
-    const areas = new Map();
+    const areas = new Map(), areaTries = new Map();
+    // The last records of each source. They are matched afresh for the place, settings and time of the moment, so a failed
+    // check never keeps an alert that has expired or that belongs to somewhere else.
+    const held = {}, KINDS = { warning: 'warnings', flood: 'floods', earthquake: 'quakes' };
     const state = { matches: [], status: {}, checking: false };
-    let timer = null, generation = 0;
+    let timer = null, soon = null, generation = 0;
     const json = async (url) => { const response = await fetcher(url, { cache: 'no-store' }); if (!response.ok) throw new Error('unavailable'); return response.json(); };
     function notified() { try { const v = JSON.parse(storage?.getItem(NOTIFIED_KEY) || '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; } }
     function remember(keys) { try { storage?.setItem(NOTIFIED_KEY, JSON.stringify(keys.slice(-MAX_NOTIFIED))); } catch { /* alerts still work for this session */ } }
-    async function floodAreas(records) {
-      const wanted = records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).slice(0, 100).map((r) => r.domainPayload.areaId).filter((id) => !areas.has(id));
-      // Small batches bound upstream requests; area outlines rarely change, so keep them.
-      for (let i = 0; i < wanted.length; i += 3) {
+    /** Matches what is held and passes on anything new. Called for each source as it answers: none waits for another. */
+    function publish() {
+      const settings = readSettings(getSettings?.()), point = getLocation?.();
+      const match = { warning: (records) => warningMatches(records, point, now()), flood: (records) => floodMatches(records, areas, point), earthquake: (records) => quakeMatches(records, point, settings, now()) };
+      const found = [];
+      for (const [kind, setting] of Object.entries(KINDS)) {
+        if (demo || !point || !settings[setting]) { delete held[kind]; delete state.status[kind]; continue; }
+        const matches = held[kind] ? match[kind](held[kind]) : [];
+        if (state.status[kind]) state.status[kind].count = matches.length;
+        found.push(...matches);
+      }
+      state.matches = found.sort((a, b) => a.rank - b.rank);
+      // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
+      const seen = notified(), delivered = state.matches.filter((m) => !seen.includes(m.key)).filter((m) => notify?.(m) === true);
+      if (delivered.length) remember([...seen, ...delivered.map((m) => m.key)]);
+      onChange(state);
+    }
+    /** Area outlines rarely change, so they are kept. Severe warnings come first, and one that fails goes to the back. */
+    async function floodAreas(records, current) {
+      const active = records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).sort((a, b) => a.domainPayload.level - b.domainPayload.level);
+      const missing = () => [...new Set(active.map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
+      const wanted = missing().sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
+      state.status.flood.unchecked = missing().length;
+      // Small batches bound upstream requests. In a widespread flood the rest follow a minute later.
+      for (let i = 0; i < wanted.length && current(); i += 3) {
         await Promise.all(wanted.slice(i, i + 3).map(async (id) => {
-          try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); areas.set(id, (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean)); }
-          catch { /* retried on the next check */ }
+          try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); areas.set(id, (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean)); areaTries.delete(id); }
+          catch { areaTries.set(id, (areaTries.get(id) || 0) + 1); }
         }));
+        if (current() && state.status.flood) { state.status.flood.unchecked = missing().length; publish(); }
       }
     }
-    async function source(kind, load) {
-      try { const matches = await load(); state.status[kind] = { checkedAt: now(), count: matches.length, error: false }; return matches; }
-      catch { state.status[kind] = { ...(state.status[kind] || {}), error: true, failedAt: now() }; return state.matches.filter((m) => m.kind === kind); }
-    }
     async function check() {
-      const settings = readSettings(getSettings?.()), point = getLocation?.();
-      const token = ++generation;
-      if (demo || !point || !(settings.warnings || settings.floods || settings.quakes)) { state.matches = []; state.status = {}; onChange(state); return state; }
-      state.checking = true; onChange(state);
-      const results = await Promise.all([
-        settings.warnings ? source('warning', async () => warningMatches(globalThis.StormtraceWarningMap.valid(await json('/api/hazards?source=metoffice-warnings-esri')).records, point, now())) : [],
-        settings.floods ? source('flood', async () => { const batch = globalThis.StormtraceFloods.validBatch(await json('/api/floods')); await floodAreas(batch.records); return floodMatches(batch.records, areas, point); }) : [],
-        settings.quakes ? source('earthquake', async () => quakeMatches(globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes')).records, point, settings, now())) : [],
+      const settings = readSettings(getSettings?.()), point = getLocation?.(), token = ++generation, current = () => token === generation;
+      state.checking = !demo && Boolean(point) && (settings.warnings || settings.floods || settings.quakes);
+      publish();
+      if (!state.checking) return state;
+      const source = async (kind, load, then) => {
+        if (!settings[KINDS[kind]]) return;
+        try {
+          const records = await load();
+          if (!current()) return;
+          held[kind] = records; state.status[kind] = { checkedAt: now(), count: 0, error: false };
+        } catch {
+          if (!current()) return;
+          state.status[kind] = { ...(state.status[kind] || {}), error: true, failedAt: now() };
+        }
+        publish();
+        if (!state.status[kind]?.error) await then?.(held[kind]);
+      };
+      await Promise.all([
+        source('warning', async () => globalThis.StormtraceWarningMap.valid(await json('/api/hazards?source=metoffice-warnings-esri')).records),
+        source('flood', async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')).records, (records) => records && floodAreas(records, current)),
+        source('earthquake', async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes')).records),
       ]);
-      if (token !== generation) return state;
-      for (const kind of ['warning', 'flood', 'earthquake']) if (!settings[{ warning: 'warnings', flood: 'floods', earthquake: 'quakes' }[kind]]) delete state.status[kind];
-      state.matches = results.flat().sort((a, b) => a.rank - b.rank);
+      if (!current()) return state;
+      clearTimeout(soon); soon = state.status.flood?.unchecked && timer ? setTimeout(check, 60 * 1000) : null;
       state.checking = false;
-      // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
-      const seen = notified(), fresh = state.matches.filter((m) => !seen.includes(m.key));
-      const delivered = fresh.filter((m) => notify?.(m) === true);
-      if (delivered.length) remember([...seen, ...delivered.map((m) => m.key)]);
       onChange(state);
       return state;
     }
-    function start() { stop(); timer = setInterval(() => { if (!globalThis.document?.hidden) check(); }, 10 * 60 * 1000); return check(); }
-    function stop() { clearInterval(timer); timer = null; }
+    // Also while the window is hidden: that is when an alert matters most.
+    function start() { stop(); timer = setInterval(check, 10 * 60 * 1000); return check(); }
+    function stop() { clearInterval(timer); clearTimeout(soon); timer = soon = null; }
     return { state, check, start, stop };
   }
 

@@ -40,6 +40,32 @@ test('existing strike database and settings survive additive revision database i
   delete globalThis.indexedDB; delete globalThis.IDBKeyRange;
 });
 
+test('archive writes are committed at once, because a closing page never runs the callbacks they would wait for', async () => {
+  const idb = new IDBFactory(); globalThis.indexedDB = idb; globalThis.IDBKeyRange = IDBKeyRange;
+  try {
+    const db = await P.strikeStorage.open(), open = db.transaction.bind(db), committed = [];
+    db.transaction = (...args) => { const tx = open(...args), commit = tx.commit.bind(tx); tx.commit = () => { committed.push(args[1]); commit(); }; return tx; };
+    await new Promise((resolve) => P.strikeStorage.write(db, [{ id: 'a', time: 1 }, { id: 'b', time: 2 }], resolve));
+    P.strikeStorage.replace(db, ['a'], [{ id: 'c', time: 3 }]);
+    assert.deepEqual(committed, ['readwrite', 'readwrite']);
+    assert.deepEqual((await P.strikeStorage.load(db, 0, 10)).map((record) => record.id), ['b', 'c']);
+    db.close();
+  } finally { delete globalThis.indexedDB; delete globalThis.IDBKeyRange; }
+});
+
+test('the page answers a closing window only when its open storm cells are in the archive', async () => {
+  const app = loadApp(), cell = { id: 'cell:goes19:1:1:1', satellite: 'goes19', time: 100, latest: 100, lat: 40, lon: -74, flashes: 2 };
+  let answers = 0; app.saveOpenCells(() => { answers += 1; }); assert.equal(answers, 1, 'without storage there is nothing to wait for');
+  globalThis.indexedDB = new IDBFactory(); globalThis.IDBKeyRange = IDBKeyRange;
+  try {
+    app.state.db = await P.strikeStorage.open(); app.state.openCells.set(cell.id, cell);
+    await new Promise((resolve) => app.saveOpenCells(resolve));
+    assert.equal(app.state.openCells.size, 0);
+    assert.deepEqual((await P.strikeStorage.load(app.state.db, 0, 10)).map((record) => [record.id, record.flashes]), [[cell.id, 2]]);
+    app.state.db.close();
+  } finally { delete globalThis.indexedDB; delete globalThis.IDBKeyRange; }
+});
+
 test('notification intent and location use replaceable browser adapters', async () => {
   const original = { navigator: globalThis.navigator, Notification: globalThis.Notification, location: globalThis.StormtraceLocation };
   try {
@@ -78,6 +104,63 @@ print("ok")
   assert.equal(execFileSync('python3', ['-c', script], { encoding: 'utf8' }).trim(), 'ok');
 });
 
+test('closing the window quits, or hides it when Stormtrace was asked to keep watching', () => {
+  // The desktop libraries are replaced by stand-ins, so this runs anywhere.
+  const script = `
+import sys, types, tempfile, pathlib
+class Any(type):
+    def __getattr__(cls, name): return Stub
+class Stub(metaclass=Any):
+    def __init__(self, *a, **k): pass
+    def __getattr__(self, name): return lambda *a, **k: None
+gi = types.ModuleType("gi"); gi.require_version = lambda *a: None; repo = types.ModuleType("gi.repository")
+for name in ("Gdk", "Gio", "GLib", "Gtk", "WebKit2"): setattr(repo, name, Any(name, (), {}))
+repo.Gtk.Application = type("Application", (), {"__init__": lambda self, **k: None}); repo.GLib.Error = type("Error", (Exception,), {})
+timers = []; repo.GLib.timeout_add = lambda ms, call: timers.append(call); repo.GLib.timeout_add_seconds = lambda s, call: timers.append(call) or 7
+sys.modules.update({"gi": gi, "gi.repository": repo}); gi.repository = repo
+import stormtrace_app as S
+home = pathlib.Path(tempfile.mkdtemp()); S.profile_paths = lambda _g: (home, home)
+class Window:
+    visible = True; calls = []
+    def __getattr__(self, name): return lambda *a: self.calls.append(name)
+    def hide(self): self.visible = False
+    def show(self): self.visible = True
+    def get_visible(self): return self.visible
+    def get_size(self): return (1010, 720)
+app = S.StormtraceApplication("http://127.0.0.1:4999"); app.window = Window(); notices = []; app.send_notification = lambda ident, _n: notices.append(ident); ended = []
+app._begin_exit = lambda: ended.append(1)
+said = lambda text: app._on_script_message(None, types.SimpleNamespace(get_js_value=lambda: types.SimpleNamespace(is_string=lambda: True, to_string=lambda: text)))
+assert app._on_delete_event(app.window, None) is True and ended == [1] and app.window.visible
+said("keep-watching:on"); app._on_delete_event(app.window, None); assert ended == [1] and not app.window.visible and notices == ["stormtrace-background"]
+app.do_activate(); assert app.window.visible and app.restore_size == (1010, 720) and len(timers) == 1 and "present" in app.window.calls
+app._on_delete_event(app.window, None); assert notices == ["stormtrace-background"], "explained once"
+said("quit"); assert ended == [1, 1]
+said("keep-watching:off"); app._on_delete_event(app.window, None); assert ended == [1, 1, 1]
+said("keep-watching:maybe"); assert app.keep_watching is False
+# Leaving for real: the window goes when the page has saved, or cannot answer, or after four seconds.
+def leaving(taken):
+    one = S.StormtraceApplication("http://127.0.0.1:4999"); one.window = types.SimpleNamespace(destroy=lambda: gone.append("window")); one.quit = lambda: gone.append("quit"); gone.clear(); asked.clear()
+    def finish(_result):
+        if taken is None: raise repo.GLib.Error("no page")
+        return types.SimpleNamespace(to_boolean=lambda: not taken)
+    view = types.SimpleNamespace(evaluate_javascript=lambda script, *rest: asked.append((script, rest[-1])), evaluate_javascript_finish=finish); one.web_view = view
+    repo.GLib.source_remove = lambda _i: None
+    S.StormtraceApplication._begin_exit(one); assert "stormtrace:closing" in asked[0][0] and gone == []; asked[0][1](view, None); return one
+gone = []; asked = []
+one = leaving(True); assert gone == [], "still saving"; S.StormtraceApplication._on_script_message(one, None, types.SimpleNamespace(get_js_value=lambda: types.SimpleNamespace(to_string=lambda: "saved"))); assert gone == ["window", "quit"]
+leaving(False); assert gone == ["window", "quit"], "a page without a listener"
+leaving(None); assert gone == ["window", "quit"], "a page that did not load"
+leaving(True); assert gone == [] and timers[-1]() is False and gone == ["window", "quit"], "a page that never answers"
+# With the usual address the local service is stopped as well (a stand-in here), and the window waits for both, in either order.
+S.StormtraceApplication._manages_default_service = lambda _self: True
+one = leaving(True); one._exit_step_done("page"); assert gone == [], "still stopping"; one._on_service_stopped(types.SimpleNamespace(wait_finish=lambda _r: None), None); assert gone == ["window", "quit"]
+one = leaving(True); one._on_service_stopped(types.SimpleNamespace(wait_finish=lambda _r: None), None); assert gone == [], "still saving"; one._exit_step_done("page"); assert gone == ["window", "quit"]
+loads = []; app._on_page_terminated(types.SimpleNamespace(load_uri=loads.append), None); assert timers[-1]() is False and loads == ["http://127.0.0.1:4999"]
+print("ok")
+`;
+  assert.equal(execFileSync('python3', ['-c', script], { encoding: 'utf8' }).trim(), 'ok');
+});
+
 test('native shell seeds notification permission for its own origin so restored desktop alerts still notify after restart', () => {
   const shell = readFileSync(new URL('../stormtrace_app.py', import.meta.url), 'utf8');
   assert.match(shell, /web_context\.connect\(\s*"initialize-notification-permissions",\s*self\._on_initialize_notification_permissions/);
@@ -88,15 +171,15 @@ test('V1 application receives normalized live/backfill data and persists source 
   const idb = new IDBFactory();
   const app = loadApp({ indexedDB: idb, keyRange: IDBKeyRange, fetch: async () => ({ ok: true, json: async () => ({ configured: true, fetchedAt: 1800000000000, flashes: [{ id: 'provider:historic', time: 1799999999000, lat: 51, lon: -1, polarity: 0, deviation: 0 }], health: { freshness: 'fresh' } }) }) });
   await app.initializeRevisionHistory();
-  app.connectFeed();
-  app.sockets[0].onmessage({ data: JSON.stringify({ strokes: [{ id: 'live', time: app.now(), lat: 51, lon: -1, pol: -1, dev: 20 }] }) });
-  await app.loadProviderHistory();
+  // The satellites have watched this place since five minutes ago, so a later record from the key is not counted again.
+  const cell = { id: 'cell:meteosat:1:1:1', satellite: 'meteosat', time: app.now() - 300000, latest: app.now(), lat: 51, lon: -1, flashes: 3, provenance: C.provenance(C.getSource('meteosat-li'), { fetchedAt: app.now(), upstreamId: 'frame', observedAt: app.now() }) };
+  app.ingestStrikes([cell], false, false); await app.loadProviderHistory(); assert.equal(app.state.strikes.size, 1);
+  app.state.strikes.delete(cell.id); await app.loadProviderHistory();
   await app.persistRevisions([...app.state.strikes.values()]);
-  const live = await app.state.revisionHistory.revisions('lightningmaps', 'live');
+  const live = await app.state.revisionHistory.revisions('meteosat-li', cell.id);
   const backfill = await app.state.revisionHistory.revisions('lightning-history', 'provider:historic');
-  assert.equal(live.length, 1); assert.equal(live[0].event.provenance.upstreamId, 'live'); assert.equal(live[0].event.domainPayload.polarity, -1);
+  assert.equal(live.length, 0, 'storm cells have an archive of their own');
   assert.equal(backfill.length, 1); assert.equal(backfill[0].event.provenance.upstreamId, 'historic'); assert.equal(backfill[0].event.provenance.fetchedAt, app.now());
-  assert.equal(app.state.providerHealth['lightningmaps'].freshness, 'fresh');
   app.state.revisionHistory.storage.close();
 });
 

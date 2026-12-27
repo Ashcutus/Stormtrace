@@ -124,3 +124,63 @@ test('the bar widget reads only known alert kinds from health and ignores anythi
   for (const text of ['invalid', '{}', JSON.stringify({ alert: { kind: 'other' } }), JSON.stringify({ alert: null })]) assert.equal(context.alertFrom(text).kind, '');
   assert.ok(qml.includes('dimmed: !root.serverReady') && qml.includes('active: root.serverReady && root.alertKind !== ""'), 'urgent colour is reserved for alerts');
 });
+
+test('a slow flood check does not hold back a red warning, and failing areas go to the back of the queue', async () => {
+  const saved = [globalThis.StormtraceFloods.validBatch, globalThis.StormtraceWarningMap.valid], told = [], asked = []; let hang = true, release = [];
+  const flood = (index) => ({ id: `f${index}`, domainPayload: { status: 'ACTIVE', level: 2, classification: 'Flood warning', headline: 'River', areaId: `area${index}`, sourceTimes: {} } });
+  const red = { id: 'w1', geometry: square(-5, 50, -3, 51), observedAt: now - 1000, validTo: now + 3600000, domainPayload: { badge: 'RED', title: 'WIND', version: '1' } };
+  try {
+    globalThis.StormtraceFloods.validBatch = globalThis.StormtraceWarningMap.valid = (batch) => batch;
+    const store = {}, alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true, warnings: true }), notify: (match) => { told.push(match.id); return true; }, storage: { getItem: (key) => store[key] ?? null, setItem: (key, value) => { store[key] = value; } }, fetch: async (url) => {
+      if (url === '/api/floods') return { ok: true, json: async () => ({ records: Array.from({ length: 120 }, (_, index) => flood(index)) }) };
+      if (url.startsWith('/api/hazards')) return { ok: true, json: async () => ({ records: [red] }) };
+      asked.push(decodeURIComponent(url.split('id=')[1])); if (hang) await new Promise((resolve) => release.push(resolve)); throw new Error('offline');
+    } });
+    const checking = alerts.check(); await new Promise(setImmediate);
+    assert.deepEqual(told, ['w1'], 'told while the flood areas are still loading'); assert.equal(alerts.state.checking, true);
+    hang = false; release.forEach((go) => go()); await checking; assert.equal(asked.length, 100);
+    red.domainPayload.version = '2'; red.validTo += 7200000; asked.length = 0; await alerts.check();
+    assert.deepEqual(told, ['w1', 'w1'], 'an extended warning is news'); assert.equal(asked[0], 'area100', 'the ones never asked for come first');
+    await alerts.check(); assert.equal(told.length, 2);
+  } finally { [globalThis.StormtraceFloods.validBatch, globalThis.StormtraceWarningMap.valid] = saved; }
+});
+
+test('when a source is offline its last records are matched again for the place and time of the moment', async () => {
+  const saved = globalThis.StormtraceWarningMap.valid; let clock = now, place = home, offline = false;
+  const red = { id: 'w1', geometry: square(-5, 50, -3, 51), observedAt: now - 1000, validTo: now + 3600000, domainPayload: { badge: 'RED', title: 'WIND' } };
+  try {
+    globalThis.StormtraceWarningMap.valid = (batch) => batch;
+    const alerts = A.create({ now: () => clock, getLocation: () => place, getSettings: () => ({ warnings: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, fetch: async () => { if (offline) throw new Error('offline'); return { ok: true, json: async () => ({ records: [red] }) }; } });
+    await alerts.check(); assert.equal(alerts.state.matches.length, 1);
+    offline = true; await alerts.check(); assert.equal(alerts.state.matches.length, 1, 'still in force'); assert.equal(alerts.state.status.warning.error, true);
+    place = { lat: 51.5, lon: -0.12 }; await alerts.check(); assert.equal(alerts.state.matches.length, 0, 'not where you are now');
+    place = home; clock += 2 * 3600000; await alerts.check(); assert.equal(alerts.state.matches.length, 0, 'over');
+  } finally { globalThis.StormtraceWarningMap.valid = saved; }
+});
+
+test('a widespread flood is checked to the end, severe warnings first, and says what is still to come', async () => {
+  const saved = globalThis.StormtraceFloods.validBatch, asked = [], timers = [];
+  const [realTimeout, realInterval] = [globalThis.setTimeout, globalThis.setInterval];
+  const flood = (index, level) => ({ id: `f${index}`, domainPayload: { status: 'ACTIVE', level, classification: 'Flood warning', headline: 'River', areaId: `area${index}`, sourceTimes: {} } });
+  // The one that covers home is the 150th in the list.
+  const records = Array.from({ length: 160 }, (_, index) => flood(index, index === 159 ? 1 : 2));
+  try {
+    globalThis.StormtraceFloods.validBatch = (batch) => batch;
+    globalThis.setTimeout = (run, delay) => { timers.push({ run, delay }); return timers.length; }; globalThis.setInterval = (run, delay) => { timers.push({ run, delay, repeats: true }); return timers.length; };
+    const alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, fetch: async (url) => {
+      if (url === '/api/floods') return { ok: true, json: async () => ({ records }) };
+      const id = decodeURIComponent(url.split('id=')[1]); asked.push(id);
+      return { ok: true, json: async () => ({ features: [{ geometry: id === 'area149' ? square(-5, 50, -3, 51) : square(0, 51, 1, 52) }] }) };
+    } });
+    await alerts.start();
+    assert.equal(asked.length, 100); assert.equal(asked[0], 'area159', 'the severe one first');
+    assert.equal(alerts.state.status.flood.unchecked, 60); assert.equal(alerts.state.matches.length, 0);
+    const next = timers.find((timer) => timer.delay === 60000); assert.ok(next, 'the rest follow within a minute');
+    globalThis.document = { hidden: true };
+    await next.run();
+    assert.equal(asked.length, 160); assert.equal(new Set(asked).size, 160); assert.equal(alerts.state.status.flood.unchecked, 0);
+    assert.deepEqual(alerts.state.matches.map((match) => match.id), ['f149']);
+    await timers.find((timer) => timer.repeats).run(); assert.equal(asked.length, 160, 'outlines are kept');
+    alerts.stop();
+  } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; delete globalThis.document; }
+});

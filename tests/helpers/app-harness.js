@@ -11,7 +11,7 @@ const exports = [
   "timelineIndexAtOrAfter", "displayLongitude", "strikeIsInBounds", "render",
   "scheduleStats", "selectWindow", "handleVisibilityChange", "strikeDistance",
   "updateProximityStats", "loadHistory", "storeStrikes", "flushStrikes", "startDemo",
-  "startReceiver", "refreshOmarchyTheme", "selectThemeSource", "strikeAgePalette", "modePalette", "applyActivePalette",
+  "startReceiver", "receiveLightning", "updateLocationUI", "archiveOlderCells", "settleCells", "saveOpenCells", "wantedSatellites", "satelliteRate", "strikePopup", "strikeAgeBand", "refreshOmarchyTheme", "selectThemeSource", "strikeAgePalette", "modePalette", "applyActivePalette",
   "trackZoomAnimation", "stepZoom", "locationErrorMessage", "validLocation", "locate", "requestLocation", "saveSettings", "useApproximateLocation", "setManualLocation", "toggleMapLocation", "setMapLocation",
 ];
 
@@ -48,7 +48,6 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
   let nextTimer = 1;
   const timers = new Map();
   const elements = new Map();
-  const sockets = [];
   const notifications = [];
   const document = {
     hidden: false,
@@ -80,11 +79,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
     localStorage: storage || { getItem: () => null, setItem() {} },
     fetch,
     indexedDB,
-    WebSocket: class {
-      constructor(url) { this.url = url; sockets.push(this); }
-      close() {}
-      send() {}
-    },
+    AbortSignal,
     setTimeout(callback, delay = 0) {
       const id = nextTimer++;
       timers.set(id, { callback, time: now + delay });
@@ -130,6 +125,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
   vm.runInContext(readFileSync(new URL("../../core/history.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/registry.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/lightning.js", import.meta.url), "utf8"), context);
+  for (const file of ["core/lightning.js", "providers/satellite-lightning.js", "client/lightning-feed.js"]) vm.runInContext(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/geocoding.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../platform/browser.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../platform/strike-cache.js", import.meta.url), "utf8"), context);
@@ -141,6 +137,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
   app.state.themeSignature = JSON.stringify({ available: false });
   const bounds = { south: -90, north: 90, west: -180, east: 180 };
   app.state.map = {
+    getZoom: () => 6,
     getBounds: () => ({
       getSouth: () => bounds.south, getNorth: () => bounds.north,
       getWest: () => bounds.west, getEast: () => bounds.east,
@@ -152,7 +149,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
     removeLayer(marker) { markers.delete(marker); },
   };
   return {
-    ...app, notifications, navigator: context.navigator, document, elements, bounds, markers, timers, sockets,
+    ...app, useStrikeStorage: (methods) => Object.assign(context.StormtracePlatform.strikeStorage, methods), notifications, navigator: context.navigator, document, elements, bounds, markers, timers,
     now: () => now,
     advance(milliseconds) {
       const target = now + milliseconds;

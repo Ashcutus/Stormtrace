@@ -17,14 +17,15 @@
     for(const r of records){
       const p=r.domainPayload;if(p.badge!==query.level||(types.size&&!types.has(placeKey(p.title))))continue;
       const regions=new Map((p.affectedAreas||[]).map(a=>[placeKey(a.regionName),new Set(a.subRegions.map(placeKey))]));
-      let regionsMatched=0,shared=0,differing=0;
+      let regionsMatched=0,shared=0,differing=0,wholeRegion=false;
       for(const area of query.areas||[]){
         const places=regions.get(placeKey(area.regionName));if(!places)continue;regionsMatched++;
-        const wanted=new Set(area.subRegions.map(placeKey));
+        const wanted=new Set(area.subRegions.map(placeKey));if(!wanted.size||!places.size)wholeRegion=true;
         for(const place of wanted)if(places.has(place))shared++;else differing++;
         for(const place of places)if(!wanted.has(place))differing++;
       }
-      if(!regionsMatched)continue;
+      // Same region but not one place in common is another warning, not this one.
+      if(!regionsMatched||(!shared&&!wholeRegion))continue;
       const timing=Number.isFinite(query.validFrom)?Math.abs(r.validFrom-query.validFrom):0;
       const score=[regionsMatched,shared,-differing,-timing];
       if(!best||outranks(score,best.score))best={record:r,score};
@@ -100,7 +101,7 @@
       const next=[...levels].join()+C.canonical(records.map(r=>({id:r.id,geometry:r.geometry,p:r.domainPayload,start:r.validFrom,end:r.validTo})));
       if(!map)return;
       if(next===signature){focusPending(target,s);return;}
-      signature=next;updates=[];features.clear();layer.clearLayers();
+      signature=next;updates=[];features.clear();layer.clearLayers();sizeButtons.clear();
       for(const r of records){const p=r.domainPayload,geo=globalThis.L.geoJSON(r.geometry,{style:{color:colours[p.badge],fillColor:colours[p.badge],fillOpacity:.4,weight:2}});geo.bindTooltip(p.badge+' · '+p.title,{permanent:true,direction:'center',className:'warning-area-label'});geo.bindPopup(popup(r),UI.popupOptions({className:'hazard-popup flood-map-popup warning-area-popup',...sizeOptions()}));geo.on('popupopen',e=>applySize(e.popup));geo.on('mouseover',()=>highlight(r.id)).on('mouseout',()=>highlight(null)).on('popupclose',()=>{if(pinned===r.id){pinned=null;highlight(null);}});layer.addLayer(geo);features.set(r.id,geo);}
       UI.keyed($('warningMapList'),records,(parent,r)=>{
         const p=r.domainPayload,button=UI.text(parent,'button','','mini-button warning-area-button');button.type='button';button.dataset.warningId=r.id;button.style.setProperty('--warning-colour',colours[p.badge]);

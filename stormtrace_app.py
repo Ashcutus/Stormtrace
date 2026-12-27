@@ -47,8 +47,11 @@ class StormtraceApplication(Gtk.Application):
         self.is_exiting = False
         self.exit_finished = False
         self.exit_timeout_id = 0
+        self.exit_steps: set[str] = set()
         self.stop_process: Gio.Subprocess | None = None
         self.layout_attempts = 0
+        self.keep_watching = False
+        self.restore_size: tuple[int, int] | None = None
 
     def do_startup(self) -> None:
         Gtk.Application.do_startup(self)
@@ -69,6 +72,11 @@ class StormtraceApplication(Gtk.Application):
 
     def do_activate(self) -> None:
         if self.window is not None:
+            if not self.window.get_visible():
+                # Hyprland sees a shown window as a new one, so place it again, at the size it had.
+                self.window.show()
+                self.layout_attempts = 0
+                GLib.timeout_add(120, self._apply_omarchy_window_layout)
             self.window.present()
             return
 
@@ -98,6 +106,7 @@ class StormtraceApplication(Gtk.Application):
         self.web_view.connect("show-notification", self._on_show_notification)
         self.web_view.connect("decide-policy", self._on_decide_policy)
         self.web_view.connect("load-changed", self._on_load_changed)
+        self.web_view.connect("web-process-terminated", self._on_page_terminated)
 
         self.window = Gtk.ApplicationWindow(application=self)
         self.window.set_title(APP_NAME)
@@ -128,9 +137,35 @@ class StormtraceApplication(Gtk.Application):
         self.window = None
         self.web_view = None
 
-    def _on_delete_event(self, _window: Gtk.Window, _event: Gdk.Event) -> bool:
-        self._begin_exit()
+    def _on_delete_event(self, window: Gtk.Window, _event: Gdk.Event) -> bool:
+        if not self.keep_watching or self.is_exiting:
+            self._begin_exit()
+            return True
+        if self.is_fullscreen:
+            window.unfullscreen()
+        else:
+            self.restore_size = tuple(window.get_size())
+        window.hide()
+        self._explain_background_once()
         return True
+
+    def _explain_background_once(self) -> None:
+        """The first time only: a closed window that is still at work should say so."""
+        marker = profile_paths(GLib)[0] / "background-explained"
+        if marker.exists():
+            return
+        try:
+            marker.touch()
+        except OSError:
+            return
+        notice = Gio.Notification.new("Stormtrace is still watching")
+        notice.set_body(
+            "Open it again from the bar. To stop it, choose Exit in the window or press Ctrl+Q there."
+        )
+        if ICON_PATH.is_file():
+            notice.set_icon(Gio.FileIcon.new(Gio.File.new_for_path(str(ICON_PATH))))
+        notice.set_default_action("app.present")
+        self.send_notification("stormtrace-background", notice)
 
     def _on_script_message(
         self,
@@ -146,12 +181,21 @@ class StormtraceApplication(Gtk.Application):
             self._toggle_fullscreen()
         elif action == "quit":
             self._begin_exit()
+        elif action == "saved":
+            self._exit_step_done("page")
+        elif action in ("keep-watching:on", "keep-watching:off"):
+            self.keep_watching = action.endswith(":on")
 
     def _on_load_changed(
         self, _web_view: WebKit2.WebView, load_event: WebKit2.LoadEvent
     ) -> None:
         if load_event == WebKit2.LoadEvent.FINISHED:
             self._notify_fullscreen_state()
+
+    def _on_page_terminated(self, web_view: WebKit2.WebView, _reason: object) -> None:
+        """A page that dies behind a closed window would stop the alerts unseen, so start it again."""
+        if not self.is_exiting:
+            GLib.timeout_add_seconds(5, lambda: bool(web_view.load_uri(self.app_url)))
 
     def _on_window_state_event(
         self, _window: Gtk.Window, event: Gdk.EventWindowState
@@ -182,9 +226,12 @@ class StormtraceApplication(Gtk.Application):
         if self.is_exiting:
             return
         self.is_exiting = True
+        self.exit_steps = {"page", "service"}
+        self.exit_timeout_id = GLib.timeout_add_seconds(4, self._finish_exit)
+        self._save_page()
 
         if not self._manages_default_service():
-            self._finish_exit()
+            self._exit_step_done("service")
             return
 
         try:
@@ -194,8 +241,33 @@ class StormtraceApplication(Gtk.Application):
                 | Gio.SubprocessFlags.STDERR_SILENCE,
             )
             self.stop_process.wait_async(None, self._on_service_stopped)
-            self.exit_timeout_id = GLib.timeout_add_seconds(4, self._finish_exit)
         except GLib.Error:
+            self._exit_step_done("service")
+
+    def _save_page(self) -> None:
+        """The page writes down its newest lightning and answers "saved"; quitting at once would lose it."""
+        if self.web_view is None:
+            self._exit_step_done("page")
+            return
+        # False means that the page has taken the event and will answer.
+        script = "window.dispatchEvent(new CustomEvent('stormtrace:closing', { cancelable: true }))"
+        self.web_view.evaluate_javascript(
+            script, -1, None, None, None, self._on_page_asked
+        )
+
+    def _on_page_asked(
+        self, web_view: WebKit2.WebView, result: Gio.AsyncResult
+    ) -> None:
+        try:
+            answering = not web_view.evaluate_javascript_finish(result).to_boolean()
+        except GLib.Error:
+            answering = False
+        if not answering:
+            self._exit_step_done("page")
+
+    def _exit_step_done(self, step: str) -> None:
+        self.exit_steps.discard(step)
+        if self.is_exiting and not self.exit_steps:
             self._finish_exit()
 
     def _on_service_stopped(
@@ -205,7 +277,7 @@ class StormtraceApplication(Gtk.Application):
             process.wait_finish(result)
         except GLib.Error:
             pass
-        self._finish_exit()
+        self._exit_step_done("service")
 
     def _finish_exit(self) -> bool:
         if self.exit_finished:
@@ -269,7 +341,7 @@ class StormtraceApplication(Gtk.Application):
         commands = hyprland_window_commands(
             client,
             monitor,
-            (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+            self.restore_size or (DEFAULT_WIDTH, DEFAULT_HEIGHT),
             (MIN_WIDTH, MIN_HEIGHT),
         )
         for command in commands:
