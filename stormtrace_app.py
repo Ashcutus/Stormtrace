@@ -47,6 +47,7 @@ class StormtraceApplication(Gtk.Application):
         self.is_exiting = False
         self.exit_finished = False
         self.exit_timeout_id = 0
+        self.exit_steps: set[str] = set()
         self.stop_process: Gio.Subprocess | None = None
         self.layout_attempts = 0
         self.keep_watching = False
@@ -180,6 +181,8 @@ class StormtraceApplication(Gtk.Application):
             self._toggle_fullscreen()
         elif action == "quit":
             self._begin_exit()
+        elif action == "saved":
+            self._exit_step_done("page")
         elif action in ("keep-watching:on", "keep-watching:off"):
             self.keep_watching = action.endswith(":on")
 
@@ -223,9 +226,12 @@ class StormtraceApplication(Gtk.Application):
         if self.is_exiting:
             return
         self.is_exiting = True
+        self.exit_steps = {"page", "service"}
+        self.exit_timeout_id = GLib.timeout_add_seconds(4, self._finish_exit)
+        self._save_page()
 
         if not self._manages_default_service():
-            self._finish_exit()
+            self._exit_step_done("service")
             return
 
         try:
@@ -235,8 +241,33 @@ class StormtraceApplication(Gtk.Application):
                 | Gio.SubprocessFlags.STDERR_SILENCE,
             )
             self.stop_process.wait_async(None, self._on_service_stopped)
-            self.exit_timeout_id = GLib.timeout_add_seconds(4, self._finish_exit)
         except GLib.Error:
+            self._exit_step_done("service")
+
+    def _save_page(self) -> None:
+        """The page writes down its newest lightning and answers "saved"; quitting at once would lose it."""
+        if self.web_view is None:
+            self._exit_step_done("page")
+            return
+        # False means that the page has taken the event and will answer.
+        script = "window.dispatchEvent(new CustomEvent('stormtrace:closing', { cancelable: true }))"
+        self.web_view.evaluate_javascript(
+            script, -1, None, None, None, self._on_page_asked
+        )
+
+    def _on_page_asked(
+        self, web_view: WebKit2.WebView, result: Gio.AsyncResult
+    ) -> None:
+        try:
+            answering = not web_view.evaluate_javascript_finish(result).to_boolean()
+        except GLib.Error:
+            answering = False
+        if not answering:
+            self._exit_step_done("page")
+
+    def _exit_step_done(self, step: str) -> None:
+        self.exit_steps.discard(step)
+        if self.is_exiting and not self.exit_steps:
             self._finish_exit()
 
     def _on_service_stopped(
@@ -246,7 +277,7 @@ class StormtraceApplication(Gtk.Application):
             process.wait_finish(result)
         except GLib.Error:
             pass
-        self._finish_exit()
+        self._exit_step_done("service")
 
     def _finish_exit(self) -> bool:
         if self.exit_finished:

@@ -17,9 +17,12 @@
       };
     });
   }
+  /** Left to itself a transaction waits for its callbacks, which a page that is closing never runs, and is then undone. */
+  function finish(transaction) { transaction.commit?.(); }
   function write(db, strikes, oncomplete) {
     const transaction = db.transaction("strikes", "readwrite"), store = transaction.objectStore("strikes");
     strikes.forEach((strike) => store.put(strike)); transaction.oncomplete = oncomplete;
+    finish(transaction);
   }
   function prune(db, cutoff, limit) {
     const tx = db.transaction("strikes", "readwrite"), index = tx.objectStore("strikes").index("time");
@@ -34,8 +37,9 @@
     };
   }
   function replace(db, ids, strikes) {
-    const store = db.transaction("strikes", "readwrite").objectStore("strikes");
+    const transaction = db.transaction("strikes", "readwrite"), store = transaction.objectStore("strikes");
     ids.forEach((id) => store.delete(id)); strikes.forEach((strike) => store.put(strike));
+    finish(transaction);
   }
   Object.assign(P.strikeStorage, { load, write, prune, cap, replace });
 })();

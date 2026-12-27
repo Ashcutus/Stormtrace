@@ -234,7 +234,9 @@
       if (document.hidden) updateProximityStats();
     }, 60000);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", () => { settleCells(true); flushStrikes(); });
+    window.addEventListener("pagehide", () => saveOpenCells());
+    // The desktop window asks before it goes, and waits for the answer.
+    window.addEventListener("stormtrace:closing", (event) => { event.preventDefault(); saveOpenCells(() => postNativeAction("saved")); });
 
     if (!window.L) {
       showMapMessage("Map engine unavailable", "The map library could not load. Check the connection, then retry.");
@@ -285,8 +287,7 @@
       state.renderTimer = null;
       clearTimeout(state.statsTimer);
       state.statsTimer = null;
-      settleCells(true);
-      flushStrikes();
+      saveOpenCells();
     } else {
       lightningFeed.refresh();
       state.latestStrikeDirty = true;
@@ -1010,6 +1011,16 @@
     const now = Date.now(), done = [];
     for (const [id, cell] of state.openCells) if (all || core.cellSettled(cell, now)) { done.push(cell); state.openCells.delete(id); }
     if (done.length && state.db) storeStrikes(done);
+  }
+
+  /** Writes down the cells that are still open as well; `done` runs when everything is in the archive. */
+  function saveOpenCells(done) {
+    settleCells(true);
+    flushStrikes();
+    if (!done) return;
+    // Writes take turns, so an empty one is finished after all the others.
+    try { if (state.db) { platform.strikeStorage.write(state.db, [], done); return; } } catch { /* nothing more to wait for */ }
+    done();
   }
 
   let archivedAt = 0;
