@@ -36,8 +36,7 @@
     add('span', p.classification, 'flood-map-badge');
     add('h3', p.headline, 'flood-map-title');
     add('p', [p.county, p.riverOrSea].filter(Boolean).join(' · '), 'flood-map-location');
-    const message = add('div', p.description || 'No additional message supplied.', 'flood-map-message');
-    message.tabIndex = 0; message.setAttribute('aria-label', 'Full flood warning message');
+    add('div', p.description || 'No additional message supplied.', 'flood-map-message');
     add('p', 'Warning-area coverage · not observed floodwater', 'flood-map-note');
     add('strong', source.authority, 'flood-map-provider');
     const reviewed = p.sourceTimes?.reviewed;

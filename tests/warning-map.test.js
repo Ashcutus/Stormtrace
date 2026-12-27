@@ -49,7 +49,7 @@ test('warning list entries carry official colours, highlight their map area and 
     geoJSON(geometry, { style }) {
       const label = new Element(); label.rect = { left: 0, right: 120, top: 0, bottom: 24 };
       const area = { geometry, popupOpen: false, getBounds: () => geometry.coordinates[0], openPopup() { this.popupOpen = true; }, style: { ...style }, options: { style }, label, front: 0, events: {}, setStyle(next) { Object.assign(this.style, next); }, bringToFront() { this.front++; }, getTooltip: () => ({ getElement: () => label }),
-        bindTooltip() { return this; }, bindPopup(node, options) { this.popupNode = node; this.popup = { options: { ...options }, updates: 0, element: { dataset: {} }, open: false, isOpen() { return this.open; }, update() { this.updates++; }, getElement() { return this.element; } }; return this; },
+        bindTooltip() { return this; }, bindPopup(node, options) { this.popupNode = node; this.popup = { options: { ...options }, fits: 0, fit() { this.fits++; } }; return this; },
         getPopup() { return this.popup; }, on(name, fn) { this.events[name] = fn; return this; } };
       areas.push(area); return area;
     },
@@ -73,15 +73,18 @@ test('warning list entries carry official colours, highlight their map area and 
   assert.deepEqual(sections.map((d) => [d.children[0].textContent, d.open]), [['What to expect', true], ['Further details', false]]);
   assert.ok(!nodes.some((c) => c.className === 'flood-map-message'), 'no nested scroll box');
   assert.deepEqual([red.popup.options.minWidth, red.popup.options.maxWidth], [320, 320]);
-  red.events.popupopen({ popup: red.popup }); assert.equal(red.popup.element.dataset.size, 'small');
+  assert.equal(red.popup.options.fixedWidth, true, 'a chosen width is kept');
   const large = nodes.find((c) => c.dataset?.popupSize === 'large');
   assert.equal(large.attributes['aria-label'], 'Large popup');
-  red.popup.open = true; large.fire('click');
+  large.fire('click');
   assert.equal(stored.get('stormtrace:warning-popup-size'), 'large');
   assert.deepEqual([red.popup.options.maxWidth, yellow.popup.options.maxWidth], [620, 620], 'every warning popup follows the choice');
-  assert.equal(red.popup.updates, 1, 'an open popup resizes in place'); assert.equal(yellow.popup.updates, 0);
+  assert.equal(red.popup.fits, 1, 'an open popup resizes in place');
   assert.equal(large.attributes['aria-pressed'], 'true');
   assert.equal(all(yellow.popupNode).find((c) => c.dataset?.popupSize === 'small').attributes['aria-pressed'], 'false');
+  const auto = nodes.find((c) => c.dataset?.popupSize === 'auto'); auto.fire('click');
+  assert.equal(auto.attributes['aria-label'], 'Automatic popup');
+  assert.deepEqual([stored.get('stormtrace:warning-popup-size'), red.popup.options.fixedWidth, yellow.popup.options.fixedWidth], ['auto', false, false], 'Auto lets the text choose the width again');
   // Overlapping centre labels: the most severe shows, the focused one wins while emphasised.
   assert.ok(yellow.label.classes.has('collided')); assert.ok(!red.label.classes.has('collided'));
   buttons[0].fire('mouseenter');

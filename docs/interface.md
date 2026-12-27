@@ -46,6 +46,8 @@ Views show the last successful check, source age where available, cache/failure 
 
 NTWC and PTWC tsunami products have independent results and health. SWPC conditions and issued messages are also retrieved independently. Failure of one product does not hide a successful result from another. Previously retrieved data remains explicitly cached; a failed request is not a successful empty feed. Provider-native classifications, issue/update/expiry metadata and cancellation references are retained without fabricating missing source fields.
 
+Map popups take the size of their text. In a small window a popup first grows as tall as the clear part of the map, then gets wider, closes up its spacing and, if it still needs the room, takes the place of the Layers, legend and latest-lightning bars until it closes. Only text too long for all of that scrolls, and it can be scrolled with the keyboard. About, Appearance and Layers also widen in smaller windows and at larger reading sizes.
+
 Map popups include retrieval/cache feedback alongside source times, uncertainty and official links. A selected cyclone marker is a reported centre, not a forecast position; refreshed summaries update its centre. A centre absent from a later summary is identified without inferring cancellation.
 
 ## Times

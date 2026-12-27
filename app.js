@@ -209,7 +209,7 @@
 
   async function init() {
     bindControls();
-    document.documentElement.style.setProperty("--reading-scale",String(state.readingScale));
+    applyReadingScale();
     $("#readingScale").value=String(state.readingScale);
     UI.setTimeZone(state.timeZone);
     $("#timeZoneSetting").value=state.timeZone;
@@ -343,6 +343,8 @@
   }
 
   function initMap() {
+    UI.sizePopups(L);
+    UI.fitPanels([...document.querySelectorAll(".dialog-card:not(.hazard-dialog-card), .layers-panel")]);
     state.map = L.map("map", {
       center: [18, 6],
       zoom: 2,
@@ -406,9 +408,6 @@
     // collapse Layers while a popup is open and pad auto-panning past the bars.
     state.map.on("popupopen", () => { state.mapPopupOpen = true; const panel = $("#layersPanel"); if (panel) panel.open = false; });
     state.map.on("popupclose", () => { state.mapPopupOpen = false; if (state.pendingLayersOpen) { state.pendingLayersOpen = false; $("#layersPanel").open = true; } });
-    // Bound popup height by that padded clear area, not the window, so a tall
-    // popup scrolls instead of running under the strike strip on short maps.
-    const sizeMapPopups = () => state.map.getContainer().style.setProperty("--map-popup-max", `${UI.popupMaxHeight(state.map.getSize().y)}px`);
     // Keep the world filling the map: no panning past the Mercator edge and a
     // minimum zoom at which the world is as tall as the map. A popup near the
     // edge may still pan past it to stay readable; the map settles on close.
@@ -418,8 +417,7 @@
     state.map.on("autopanstart", () => state.map.setMaxBounds(null));
     state.map.on("popupclose", () => state.map.setMaxBounds(world));
     trackZoomAnimation(state.map);
-    state.map.on("resize", () => { sizeMapPopups(); fitWorld(); });
-    sizeMapPopups();
+    state.map.on("resize", fitWorld);
     fitWorld();
     updateMapReadout();
     updateLocationLayers();
@@ -453,7 +451,7 @@
       saveSettings();
       syncThemeDialog();
     });
-    $("#readingScale").addEventListener("change",event=>{state.readingScale=readRangeSetting(event.target.value,1,1,1.4);document.documentElement.style.setProperty("--reading-scale",String(state.readingScale));saveSettings();});
+    $("#readingScale").addEventListener("change",event=>{state.readingScale=readRangeSetting(event.target.value,1,1,1.4);applyReadingScale();saveSettings();});
     $("#timeZoneSetting").addEventListener("change",event=>{state.timeZone=event.target.value==="system"?"system":"uk";UI.setTimeZone(state.timeZone);updateClock();UI.refreshPopupHealth();saveSettings();});
     els.monitorButton.addEventListener("click", toggleMonitoring);
     els.refreshButton.addEventListener("click", reconnectFeed);
@@ -2129,6 +2127,11 @@
     const span = document.createElement("span");
     span.textContent = String(value ?? "");
     return span.innerHTML;
+  }
+
+  function applyReadingScale() {
+    document.documentElement.style.setProperty("--reading-scale", String(state.readingScale));
+    document.documentElement.toggleAttribute?.("data-larger-text", state.readingScale > 1);
   }
 
   function saveSettings() {
