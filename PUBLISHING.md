@@ -34,4 +34,4 @@ Suggested listing metadata:
 - Tags: `weather`, `lightning`, `map`, `alerts`, `realtime`
 - Summary: “A theme-aware weather and hazard map with lightning, UK/European/US radar, flood information and recent earthquakes.”
 
-The marketplace performs manifest and listing validation, not a security audit. Keep the live-feed limitations and private, non-commercial restriction visible in the README.
+The marketplace performs manifest and listing validation, not a security audit. Keep the lightning coverage and delays, the attributions and the sources' terms visible in the README.

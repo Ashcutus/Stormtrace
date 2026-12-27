@@ -293,4 +293,4 @@ Start with the [documentation index](docs/README.md), then the [architecture gui
 
 ## Licence
 
-Stormtrace is released under the [MIT Licence](LICENSE). Lightning data remains subject to the source network's private, non-commercial terms.
+Stormtrace is released under the [MIT Licence](LICENSE). The data keeps the terms of its sources, which are listed in the [provider guide](docs/providers.md) and the [hazard guide](docs/hazards.md). Smithsonian volcano reports, for example, are for non-commercial use only.
