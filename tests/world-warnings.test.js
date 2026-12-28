@@ -67,7 +67,10 @@ test('NWS joins all areas by CAP ID and still lists warnings with no match', () 
   assert.equal(r.domainPayload.body, alerts.features[1].properties.description);
   assert.equal(r.domainPayload.instruction, alerts.features[1].properties.instruction);
   assert.equal(r.domainPayload.major, true);
-  assert.equal(result.records.find(r => r.id === removed).geometry, null);
+  // Without an area in the other feed the alert's own is used, if it has one.
+  assert.deepEqual(result.records.find(r => r.id === removed).geometry.coordinates, [alerts.features[0].geometry.coordinates]);
+  const bald = structuredClone(alerts); bald.features[0].geometry = null;
+  assert.equal(normalize('nws-warnings', [bald, areas]).records.find(r => r.id === removed).geometry, null);
   const fallback = alerts.features.find(f => f.properties.ends === null).properties;
   assert.equal(result.records.find(r => r.id === fallback.id).validTo, Date.parse(fallback.expires));
   // Each links to the issuing office's readable page for that type; without an office code, to the service's own site.
@@ -325,6 +328,12 @@ test('one unreadable entry is counted and does not hide the other warnings', () 
   assert.equal(result.records.length, whole - 1); assert.deepEqual(result.components, [{ id: 'entries', lastSuccessfulFetch: now, unreadable: 1, error: { code: 'malformed', status: null } }]);
   for (const feature of alerts.features) feature.properties.sent = 'yesterday';
   assert.throws(() => normalize('nws-warnings', [alerts, areas]), 'a source that has changed is an error');
+  // Neither does an odd area, which only leaves its own warning incomplete, nor a missing area that the alert has itself.
+  const good = json('nws-alerts'), odd = structuredClone(areas), rows = (list, zones) => normalize('nws-warnings', [list, zones]).records, placed = rows(good, areas).filter((r) => r.geometry).length;
+  delete odd.features[0].properties.cap_id; odd.features.push({ type: 'Feature', properties: null }); assert.equal(rows(good, odd).length, whole); assert.ok(rows(good, odd).filter((r) => r.geometry).length >= placed - 1);
+  good.features[0].properties = null; assert.equal(rows(good, areas).length, whole - 1);
+  const own = json('nws-alerts'), shape = { type: 'Polygon', coordinates: [[[-75, 40], [-74, 40], [-74, 41], [-75, 40]]] }; for (const [index, feature] of own.features.entries()) feature.geometry = index ? null : shape;
+  assert.deepEqual(rows(own, { type: 'FeatureCollection', features: [] }).filter((r) => r.geometry).map((r) => r.geometry.coordinates), [[shape.coordinates]]);
   // The entry's good half must not end up in a group it shares with others.
   const atom = fixture('meteoalarm-france.atom'), broken = atom.replace(/<cap:sent>[^<]*<\/cap:sent>/, '<cap:sent>soon</cap:sent>');
   assert.notEqual(broken, atom); assert.equal(normalize('meteoalarm-france', broken).components[0].unreadable, 1);

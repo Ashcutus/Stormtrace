@@ -175,6 +175,9 @@ def render(data, expected_time, width=640, height=800, bounds=BOUNDS, product="m
             palette = np.array([[int(c[i:i + 2], 16) for i in [1, 3, 5]] + [195] for c in COLOURS], dtype=np.uint8)
             rgba = palette[np.clip(np.searchsorted(LEVELS, rates, side='right') - 1, 0, len(LEVELS) - 1)]
             rgba[~valid] = 0
+            # Dry and "no radar looks here" are both clear on the map. A trace of opacity that nobody can see tells them apart,
+            # so that a radar that is out is not taken for dry weather.
+            rgba[~inside | (raw == props['nodata'])] = [0, 0, 0, 1]
             return png(rgba)
     except RadarError:
         raise

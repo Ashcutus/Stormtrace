@@ -43,11 +43,13 @@ Lightning comes from NOAA and EUMETSAT weather satellites, which see it from abo
 
 Set your location once, choose an alert radius between 5 and 50 miles, and turn on **Desktop alerts**. Stormtrace will let you know when lightning is seen inside that circle, at most once every two minutes. The sidebar keeps a running count and shows how far away the closest lightning was. In Europe, Africa and the Middle East, lightning reaches Stormtrace 5 to 15 minutes after it happens.
 
+**Is it coming your way?** Under **Alerts near you**, Stormtrace follows the storms around you from their lightning and says when one is heading for you, roughly when it could arrive, or that it is moving away. Switch on **Rain timing** and it also reads the radar every ten minutes to estimate when rain may start or stop. Both give a range of times, never an exact one, and both are Stormtrace's own estimates, not official forecasts. Many storms form on the spot, so hearing nothing doesn't mean nothing is coming. Tick **Storms heading your way** to get an alert as well. Your location never leaves your computer for any of this.
+
 You can also ask to hear about **severe weather warnings** covering your location in the UK, the US, Canada and most of Europe, **England flood warnings** for your area, and **earthquakes** above a chosen size within a chosen distance. Each alert copies the official information once per update and links you back to the source.
 
 While Stormtrace is running, on any workspace, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running.
 
-Click the icon for a small card with the closest lightning, any warnings that affect you and when they were last checked. **Open Stormtrace** in the card, or a right click on the icon, opens the window.
+Click the icon for a small card with the closest lightning, a storm or rain on its way, any warnings that affect you and when they were last checked. **Open Stormtrace** in the card, or a right click on the icon, opens the window.
 
 Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and a small local service carries on checking for you, using far less memory than the window. What it sees is on the map when you open Stormtrace again. To stop it, choose **Stop watching** in the card, or **Exit** in the window (`Ctrl+Q`).
 

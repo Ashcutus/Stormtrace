@@ -26,7 +26,7 @@
     const v = value && typeof value === 'object' ? value : {};
     const magnitude = Number(v.quakeMagnitude), radius = Number(v.quakeRadiusMiles);
     return {
-      warnings: v.warnings === true, floods: v.floods === true, quakes: v.quakes === true,
+      warnings: v.warnings === true, floods: v.floods === true, quakes: v.quakes === true, storms: v.storms === true,
       quakeMagnitude: [4, 4.5, 5, 6].includes(magnitude) ? magnitude : DEFAULTS.quakeMagnitude,
       quakeRadiusMiles: [100, 300, 500, 1000].includes(radius) ? radius : DEFAULTS.quakeRadiusMiles,
     };
@@ -46,13 +46,14 @@
   // Severe warnings from the other national services. Each source says which of its levels count as `major`: orange and
   // red in Canada and Europe, and warnings (not watches or advisories) of severe or extreme events in the US.
   const isMajor = (r, now) => r.domainPayload.major === true && r.validTo > now;
-  function worldWarningMatches(records, point, now) {
+  function worldWarningMatches(records, point, now, source) {
+    // Services reissue a warning to update its text. Only another event, level, end or place is news; a place is about 70 miles wide.
+    const near = `${Math.round(point.lat)},${Math.round(point.lon)}`;
     return records.filter((r) => isMajor(r, now) && r.geometry && C.pointInPolygon([point.lon, point.lat], r.geometry)).map((r) => {
       const { badge, event, authority } = r.domainPayload, europe = r.provider === 'meteoalarm-warnings', level = badge[0] + badge.slice(1).toLowerCase();
       return {
         kind: 'warning', id: r.id, rank: badge === 'RED' || r.displayPriority === 'urgent' ? 0 : 1, until: r.validTo,
-        // Services reissue a warning to update its text. Only another event, level or end is news.
-        key: `warning:${r.provider}:${event}:${badge}:${r.validTo}`,
+        key: `warning:${source || r.provider}:${event}:${badge}:${r.validTo}:${near}`,
         title: `${r.provider === 'nws-warnings' ? event : `${level} weather warning`} at your location`,
         body: `${europe ? 'EUMETNET – MeteoAlarm' : authority}: ${event} ${period(r, now, localDate)}.${europe ? ` Issued ${localDate(r.observedAt)}.` : ''} Check the official warning for full details.`,
       };
@@ -99,14 +100,13 @@
     let timer = null, soon = null, generation = 0;
     function notified() { try { const v = JSON.parse(storage?.getItem(NOTIFIED_KEY) || '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; } }
     function remember(keys) { try { storage?.setItem(NOTIFIED_KEY, JSON.stringify(keys.slice(-MAX_NOTIFIED))); } catch { /* alerts still work for this session */ } }
-    function forget(key) { told.delete(key); remember(notified().filter((k) => k !== key)); }
     /** The active flood warnings whose outline has not been read yet, most severe first. */
     const missingAreas = (records) => [...new Set(records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2)
       .sort((a, b) => a.domainPayload.level - b.domainPayload.level).map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
     /** Matches what is held and passes on anything new. Called for each source as it answers: none waits for another. */
     function publish(announce = true) {
       const settings = readSettings(getSettings?.()), point = getLocation?.();
-      const match = { warning: (records, id) => (id === UK_WARNINGS ? warningMatches : worldWarningMatches)(records, point, now()), flood: (records) => floodMatches(records, areas, point), earthquake: (records) => quakeMatches(records, point, settings, now()) };
+      const match = { warning: (records, id) => (id === UK_WARNINGS ? warningMatches : worldWarningMatches)(records, point, now(), id), flood: (records) => floodMatches(records, areas, point), earthquake: (records) => quakeMatches(records, point, settings, now()) };
       const found = [], keys = new Set();
       for (const [kind, setting] of Object.entries(KINDS)) {
         const parts = held[kind], ids = demo || !point || !settings[setting] ? null : sourcesFor[kind](point);
@@ -139,8 +139,9 @@
         const shown = notify?.(m);
         if (shown !== true && typeof shown?.then !== 'function') continue;
         // Kept here as well: without storage an alert would come back at every check.
-        told.add(m.key); delivered.push(m.key);
-        if (shown !== true) shown.then((ok) => { if (ok !== true) forget(m.key); }, () => forget(m.key));
+        told.add(m.key);
+        // Written down once it is on the screen, so whoever watches next never inherits one that was not shown.
+        if (shown === true) delivered.push(m.key); else shown.then((ok) => { if (ok === true) remember([...notified(), m.key]); else told.delete(m.key); }, () => told.delete(m.key));
       }
       if (delivered.length) remember([...seen, ...delivered]);
       onChange(state);

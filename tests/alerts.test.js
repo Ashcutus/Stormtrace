@@ -43,7 +43,7 @@ test('earthquake alerts respect magnitude, radius, unknown magnitude and the pas
   const matches = A.quakeMatches([quake('near', 5.4, -3, 51), quake('small', 4.2, -3, 51), quake('far', 7, 140, 35), quake('unknown', null, -3, 51), quake('old', 6, -3, 51, now - 2 * 86400000)], home, settings, now);
   assert.deepEqual(matches.map((m) => m.id), ['near']);
   assert.match(matches[0].title, /^M 5.4 earthquake \d+ miles away$/);
-  assert.deepEqual(A.readSettings({ quakeMagnitude: 9, quakeRadiusMiles: -1, warnings: 'yes' }), { warnings: false, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
+  assert.deepEqual(A.readSettings({ quakeMagnitude: 9, quakeRadiusMiles: -1, warnings: 'yes' }), { warnings: false, floods: false, quakes: false, storms: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
 });
 
 test('checks notify each source revision once across restarts, keep matches through a failed retrieval, and stay off in demo or without a location', async () => {
@@ -214,6 +214,9 @@ test('severe warnings of other countries match by area, keep the official name, 
   assert.equal(match(world('nws-warnings', 'WATCH', {}, { major: false }), world('nws-warnings', 'WARNING', { validTo: now }), world('nws-warnings', 'WARNING', { geometry: null }), world('nws-warnings', 'WARNING', { geometry: square(0, 51, 1, 52) })).length, 0);
   const again = match(world('nws-warnings', 'WARNING', { displayPriority: 'urgent', observedAt: now - 1000 }))[0], longer = match(world('nws-warnings', 'WARNING', { validTo: now + 7200000 }))[0];
   assert.equal(again.key, us.key); assert.notEqual(longer.key, us.key);
+  // The same kind of warning somewhere else, or from another country's service, is another warning.
+  const record = world('nws-warnings', 'WARNING'), key = (point, source) => A.worldWarningMatches([record], point, now, source)[0].key;
+  assert.equal(key({ lat: 50.4, lon: -4.1 }), key({ lat: 50.3, lon: -4.2 })); assert.notEqual(key({ lat: 50.4, lon: -4.1 }), key({ lat: 51.6, lon: -4.1 })); assert.notEqual(key(home, 'meteoalarm-spain'), key(home, 'meteoalarm-france'));
 });
 
 test('near a border every source is asked, one failure is said, and warnings without an area are counted', async () => {
@@ -223,10 +226,11 @@ test('near a border every source is asked, one failure is said, and warnings wit
   await alerts.check(); assert.deepEqual(asked, ['nws-warnings', 'eccc-warnings']); assert.equal(told.length, 1, 'two zones of one warning are one alert'); assert.equal(alerts.state.matches.length, 1);
   assert.deepEqual(alerts.state.status, { warning: { checkedAt: now, error: false, count: 2, sources: asked.slice(0, 2), unplaced: 3 }, flood: { uncovered: true } });
   const glance = () => C.glanceLines({ place, radiusMiles: 20, now, lightning: { covered: true, state: 'watching', closest: null }, hazards: [], hazardStatus: alerts.state.status }).slice(1);
-  assert.deepEqual(glance().map((line) => line.title), ['No hazard alerts for you', 'No flood warnings from Stormtrace here']);
+  assert.deepEqual(glance().map((line) => line.title), ['No hazard alerts found for you', 'No flood warnings from Stormtrace here']);
   assert.equal(glance()[0].detail, 'Checked severe weather warnings (US National Weather Service, Environment and Climate Change Canada) just now. 3 severe warnings have no usable map area');
   fail = 'eccc-warnings'; await alerts.check(); assert.equal(alerts.state.status.warning.error, true); assert.equal(alerts.state.matches.length, 1);
   assert.match(glance()[0].title, /^Could not check severe weather warnings/);
+  assert.ok(C.glanceLines({ place, radiusMiles: 20, now, lightning: { covered: false }, hazards: alerts.state.matches, hazardStatus: alerts.state.status }).some((line) => /^Could not check/.test(line.title)), 'also next to a warning from the other country');
   place = { lat: -10, lon: -50 }; await alerts.check(); assert.deepEqual(alerts.state.status.warning, { uncovered: true }); assert.equal(alerts.state.matches.length, 0);
   assert.equal(C.warningAuthorities(['meteoalarm-austria', 'meteoalarm-germany']), 'MeteoAlarm Austria, Germany');
 });

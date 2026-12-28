@@ -154,6 +154,10 @@
     radiusMiles: persisted.radiusMiles || 20,
     notificationsEnabled: Boolean(persisted.notificationsEnabled),
     keepWatching: persisted.keepWatching === true,
+    rainOutlook: persisted.rainOutlook === true,
+    storm: null, // What is on its way, from core/outlook.js.
+    rainAnswer: null,
+    lastStormAt: 0,
     userLocation: validLocation({ latitude: persisted.userLocation?.lat,
       longitude: persisted.userLocation?.lon, accuracy: persisted.userLocation?.accuracy })
       ? persisted.userLocation : null,
@@ -185,7 +189,7 @@
     closestNearby: null,
     homeLightning: "starting",
     homeGaps: false,
-    watchedSince: null, // From when lightning at the saved location is known without a break.
+    coverage: new core.LightningCoverage(), // From when each satellite's lightning is known without a break.
     // A brand-new install has no saved settings; existing users never see the welcome.
     welcomeSeen: persisted.welcomeSeen === true || Object.keys(persisted).length > 0,
     mapBrightness: readRangeSetting(persisted.mapBrightness, 100, 70, 140),
@@ -201,6 +205,9 @@
   };
 
   // Declared before init() runs so start-up code can never reach them uninitialized.
+  // Looking at every storm takes up to 25 ms, so not with every flash.
+  const STORM_LOOK_MS = 20000;
+  let stormAt = 0, stormKey = "", rainAskedAt = -Infinity, rainTurn = 0;
   let hazardAlerts = null, watchTurns = null, watched = null, historyLoaded = false;
   let barSignature = "", barPublishedAt = 0;
   let zoomSteps = 0, zoomAnimating = false;
@@ -239,6 +246,7 @@
       hazardAlerts?.refresh();
       // The bar icon keeps watch while the window is hidden.
       if (document.hidden) updateProximityStats();
+      askRain();
     }, 60000);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", () => saveOpenCells());
@@ -261,6 +269,7 @@
     globalThis.StormtraceRadar.mountRadar({ map: state.map, demo: isDemo });
     mapHazards = globalThis.StormtraceMapHazards.mount({ map: state.map, demo: isDemo });
     startHazardAlerts();
+    askRain();
     globalThis.StormtraceEarthquakes.mountEarthquakes({ map: state.map, demo: isDemo, mapHazards });
     await startReceiver();
   }
@@ -482,7 +491,7 @@
     welcome?.addEventListener('close', () => { if (!state.welcomeSeen) { state.welcomeSeen = true; saveSettings(); } });
     $('#welcomeLocate')?.addEventListener('click', () => { welcome.close(); requestLocation(); revealLocationFeedback(); });
     $('#welcomePick')?.addEventListener('click', () => { welcome.close(); if (!choosingMapLocation) toggleMapLocation(); });
-    const hazardControls = { "#alertWarnings": "warnings", "#alertFloods": "floods", "#alertQuakes": "quakes" };
+    const hazardControls = { "#alertStorms": "storms", "#alertWarnings": "warnings", "#alertFloods": "floods", "#alertQuakes": "quakes" };
     for (const [id, key] of Object.entries(hazardControls)) {
       const input = $(id); if (!input) continue;
       input.checked = Boolean(state.hazardAlerts[key]);
@@ -493,6 +502,9 @@
       if (state.hazardAlerts[key] != null) select.value = String(state.hazardAlerts[key]);
       select.addEventListener("change", () => { state.hazardAlerts = globalThis.StormtraceHazardAlerts?.readSettings({ ...state.hazardAlerts, [key]: Number(select.value) }) || state.hazardAlerts; saveSettings(); hazardAlerts?.check(); });
     }
+    const rainOutlook = $("#rainOutlookToggle");
+    rainOutlook.checked = state.rainOutlook;
+    rainOutlook.addEventListener("change", () => { state.rainOutlook = rainOutlook.checked; saveSettings(); watchTurns?.start(); askRain(true); });
     const keepWatching = $("#keepWatchingToggle");
     keepWatching.checked = state.keepWatching;
     keepWatching.addEventListener("change", () => { state.keepWatching = keepWatching.checked; saveSettings(); watchTurns?.start(); });
@@ -911,9 +923,9 @@
     return wanted;
   }
 
-  /** The whole alert circle, which can reach into the area of the next satellite. */
+  /** The whole area around the place, which can reach into that of the next satellite. */
   function homeSatellites() {
-    return core.satellitesNear(state.userLocation, state.radiusMiles);
+    return core.homeSatellites(state.userLocation);
   }
 
   function showLightningStatus({ watching, failed, gaps = [], waiting }) {
@@ -945,6 +957,7 @@
 
   function receiveLightning({ provider, records, since = null, until = null, complete, first, health }) {
     state.providerHealth[provider.id] = health;
+    state.coverage.heard(provider.satellite.id, Date.now());
     if (Number.isFinite(until)) state.satelliteClock.set(provider.satellite.id, until);
     // Starting again: count from nothing, next to what the archive holds.
     if (since !== null) for (const [id, cell] of state.counted) if (cell.satellite === provider.satellite.id) state.counted.delete(id);
@@ -1084,7 +1097,6 @@
 
   function pauseMonitoring() {
     state.monitoringPaused = true;
-    state.watchedSince = null;
     lightningFeed.stop();
     stopDemo();
     setStatus("paused", "Paused", "Lightning stopped · other views remain available");
@@ -1124,19 +1136,19 @@
     return {
       place: state.userLocation && { lat: state.userLocation.lat, lon: state.userLocation.lon }, radiusMiles: state.radiusMiles,
       notifications: state.notificationsEnabled && platform.notificationAdapter.permission() === "granted",
-      keepWatching: state.keepWatching, lightning: !state.monitoringPaused, hazardAlerts: state.hazardAlerts,
-      alerted: alertedFiles(), notified, lastAlertAt: state.lastAlertAt, closest: state.closestNearby, watchedSince: state.watchedSince,
+      keepWatching: state.keepWatching, lightning: !state.monitoringPaused, hazardAlerts: state.hazardAlerts, rainOutlook: state.rainOutlook,
+      alerted: alertedFiles(), notified, lastAlertAt: state.lastAlertAt, lastStormAt: state.lastStormAt, closest: state.closestNearby, coverage: state.coverage,
     };
   }
 
   /** The window takes over from the background watcher: what it announced, and the lightning it saw. */
-  function takeOverWatch({ alerted: files, notified, lastAlertAt, watchedSince, lightning }) {
+  function takeOverWatch({ alerted: files, notified, lastAlertAt, lastStormAt, coverage, lightning }) {
     // Something may have been announced here while the answer was on its way.
-    const announced = core.mergeAnnounced({ alerted: files, notified, lastAlertAt }, describeWatch());
+    const announced = core.mergeAnnounced({ alerted: files, notified, lastAlertAt, lastStormAt }, describeWatch());
     if (announced.alerted) rememberAlerted(announced.alerted);
     try { platform.settingsStorage.setItem(core.HazardAlerts.NOTIFIED_KEY, JSON.stringify(announced.notified)); } catch { /* remembered by the service */ }
-    state.lastAlertAt = announced.lastAlertAt;
-    if (Number.isFinite(watchedSince)) state.watchedSince = watchedSince;
+    state.lastAlertAt = announced.lastAlertAt; state.lastStormAt = announced.lastStormAt;
+    if (coverage) state.coverage = new core.LightningCoverage(coverage, Date.now());
     shareKeepWatching();
     if (!lightning) return;
     watched = lightning;
@@ -1797,10 +1809,7 @@
   let approximatePosition = null;
 
   function applyLocation(coords, source = "automatic", recenter = true) {
-    const before = state.userLocation ? [...homeSatellites()].join() : null;
     state.userLocation = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy, source };
-    // A satellite sees its whole side of the earth, so only other satellites start with nothing.
-    if ([...homeSatellites()].join() !== before) state.watchedSince = null;
     approximatePosition = null;
     els.approximateLocationButton.hidden = true;
     updateLocationLayers();
@@ -1809,6 +1818,9 @@
     updateProximityStats();
     const locationSaved=saveSettings();
     hazardAlerts?.check();
+    askRain(true);
+    // The service must not go on with the old place if this window ends without a word.
+    watchTurns?.start();
     if (recenter) state.map?.flyTo?.([state.userLocation.lat, state.userLocation.lon], 6, { ...UI.flyOptions(1.1) });
     ($("#locationFeedback") || els.permissionNote).textContent = source === "manual"
       ? "Monitoring your manually chosen point. Distance calculations stay local."
@@ -1966,12 +1978,15 @@
       els.nearbyCount.textContent = "—";
       els.closestStrike.textContent = "—";
       state.closestNearby = null;
+      state.storm = null;
+      renderOutlook();
       publishBarStatus();
       return;
     }
     const cutoff = Date.now() - 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
     const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
+    const now = Date.now(), recent = [], lookAhead = stormKey !== (stormKey = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles, state.monitoringPaused].join()) || now - stormAt >= STORM_LOOK_MS;
     let nearbyCount = 0;
     let closestDistance = Infinity;
     let closest = null;
@@ -1980,6 +1995,7 @@
       const strike = timeline[index];
       if (!strikeIsAfter(strike, cutoff)) continue;
       const distance = strikeDistance(strike);
+      if (lookAhead && core.isRecentCell(strike)) recent.push(strike);
       if (distance <= state.radiusMiles) {
         nearbyCount += strike.flashes || 1;
         // Meteosat's lightning is older when it arrives.
@@ -1993,7 +2009,53 @@
     state.closestNearby = closest && { miles: closestDistance, at: closest.latest ?? closest.time, direction: core.compass(core.bearing(state.userLocation, closest)) };
     els.nearbyCount.textContent = nearbyCount.toLocaleString();
     els.closestStrike.textContent = Number.isFinite(closestDistance) ? formatMiles(closestDistance) : "—";
+    if (lookAhead) {
+      stormAt = now;
+      state.storm = isDemo || state.monitoringPaused ? null : core.stormOutlook({ cells: recent, place: state.userLocation, radiusMiles: state.radiusMiles, now });
+      checkStormAlert();
+    }
+    renderOutlook();
     publishBarStatus();
+  }
+
+  // ---- What is on its way ----
+  function checkStormAlert() {
+    const now = Date.now();
+    if (!state.hazardAlerts.storms || !state.notificationsEnabled || !core.stormAlertDue(state.storm, state.lastStormAt, now)) return;
+    state.lastStormAt = now;
+    deliverHazardAlert({ kind: "storm", ...core.stormAlertText(state.storm) });
+  }
+
+  /** Asks the local service, which reads the radar. The place goes no further than that. */
+  async function askRain(now = false) {
+    if (!state.rainOutlook || !state.userLocation || isDemo) { state.rainAnswer = null; rainTurn += 1; rainAskedAt = -Infinity; return renderOutlook(); }
+    if (!now && performance.now() - rainAskedAt < core.RAIN_CHECK_MS) return renderOutlook();
+    // Asked for now means another place or a changed setting, so the last answer is no longer about this.
+    if (now) { state.rainAnswer = null; renderOutlook(); }
+    rainAskedAt = performance.now();
+    const turn = rainTurn += 1;
+    let answer = { result: null, reason: "unavailable" };
+    try {
+      const response = await fetch("/api/rain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ place: { lat: state.userLocation.lat, lon: state.userLocation.lon } }), signal: AbortSignal.timeout(90000) });
+      if (response.ok) answer = await response.json();
+    } catch { /* asked again in ten minutes */ }
+    // The place or the setting can have changed since.
+    if (turn !== rainTurn) return;
+    state.rainAnswer = core.nextRain(state.rainAnswer, answer);
+    renderOutlook(); publishBarStatus();
+  }
+
+  function renderOutlook() {
+    const node = $("#outlook");
+    if (!node) return;
+    const waiting = state.rainOutlook && state.userLocation && !isDemo && !state.rainAnswer ? { title: "Checking the radar", detail: "The first check can take a minute.", urgent: false } : null;
+    const lines = [state.storm?.line, core.rainStatus(state.rainAnswer, Date.now(), { reasons: true, time: UI.time }) || waiting].filter(Boolean);
+    node.hidden = !lines.length;
+    node.replaceChildren(...lines.map(({ title, detail, urgent }) => {
+      const row = document.createElement("div"), strong = document.createElement("strong"), span = document.createElement("span");
+      row.className = `outlook-line${urgent ? " is-urgent" : ""}`; strong.textContent = title; span.textContent = detail; row.append(strong, span);
+      return row;
+    }));
   }
 
   // ---- Hazard location alerts and the bar status ----
@@ -2048,10 +2110,10 @@
 
   /** The lines of the card under the bar icon. */
   function currentGlance() {
-    if (state.userLocation && !state.monitoringPaused) state.watchedSince ??= core.lightningLookBack(state.userLocation, state.radiusMiles, Date.now());
+    const since = state.userLocation ? state.coverage.since(homeSatellites(), Date.now()) : null;
     return core.glanceLines({
-      place: state.userLocation, radiusMiles: state.radiusMiles, now: Date.now(), hazards: hazardAlerts?.state.matches, hazardStatus: hazardAlerts?.state.status,
-      lightning: { covered: Boolean(state.userLocation) && homeSatellites().size > 0, state: state.monitoringPaused ? "paused" : state.homeLightning, gaps: state.homeGaps, since: state.watchedSince, closest: state.closestNearby },
+      place: state.userLocation, radiusMiles: state.radiusMiles, now: Date.now(), storm: state.storm?.line, rain: core.rainStatus(state.rainAnswer, Date.now(), { time: UI.time }), hazards: hazardAlerts?.state.matches, hazardStatus: hazardAlerts?.state.status,
+      lightning: { covered: Boolean(state.userLocation) && homeSatellites().size > 0, state: state.monitoringPaused ? "paused" : state.homeLightning, gaps: state.homeGaps, since, closest: state.closestNearby },
     });
   }
 
@@ -2219,6 +2281,7 @@
     const saved=writeSettings({
       window: state.selectedWindow,
       keepWatching: state.keepWatching,
+      rainOutlook: state.rainOutlook,
       radiusMiles: state.radiusMiles,
       notificationsEnabled: state.notificationsEnabled,
       userLocation: state.userLocation,

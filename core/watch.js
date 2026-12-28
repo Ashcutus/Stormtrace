@@ -24,6 +24,9 @@
     return C.satellitesInView({ south: lat - height, north: lat + height, west: lon - width, east: lon + width }, 4);
   }
 
+  /** The satellites that watch a saved place: as far as the card speaks of, whatever the alert radius. */
+  const homeSatellites = (place) => satellitesNear(place, CLOSEST_LIMIT_MILES);
+
   /** Meteosat's pictures cover five minutes and arrive some minutes later, so its lightning is older when it is first seen. */
   const alertMaxAge = (satellite) => satellite === "meteosat" ? 20 * MINUTE : satellite ? 3 * MINUTE : 2 * MINUTE;
 
@@ -152,37 +155,59 @@
     if (!lightning.covered) lines.push({ id: "lightning", title: "No lightning coverage here", detail: "No free lightning satellite watches this area.", urgent: false });
     else if (lightning.state === "paused") lines.push({ id: "lightning", title: "Lightning is paused", detail: "Resume it in Stormtrace.", urgent: false });
     else if (lightning.state === "offline") lines.push({ id: "lightning", title: "Lightning is unavailable", detail: "The satellites could not be reached. Stormtrace keeps trying.", urgent: false });
-    else if (lightning.state === "starting") lines.push({ id: "lightning", title: "Checking for lightning", detail: "Loading the last few minutes.", urgent: false });
+    else if (lightning.state === "starting" || !closest && !Number.isFinite(lightning.since)) lines.push({ id: "lightning", title: "Checking for lightning", detail: "Loading the last few minutes.", urgent: false });
     else if (closest && closest.miles <= CLOSEST_LIMIT_MILES) lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${minutesAgo(closest.at, now)}`, urgent: closest.miles <= radiusMiles });
     else {
       // Only the time that was really watched.
-      const minutes = Math.max(1, Math.round((now - (lightning.since ?? 0)) / 60000));
+      const minutes = Math.max(1, Math.round((now - lightning.since) / 60000));
       lines.push({ id: "lightning", title: "No lightning nearby", detail: `None seen within ${CLOSEST_LIMIT_MILES} miles in the past ${minutes >= 60 ? "hour" : minutes === 1 ? "minute" : `${minutes} minutes`}${lightning.gaps ? ". Some satellite data is missing" : ""}`, urgent: false });
     }
     if (rain) lines.push({ id: "rain", ...rain });
     const kinds = Object.keys(HAZARD_NAMES).filter((kind) => hazardStatus[kind]);
     const quiet = kinds.filter((kind) => !hazards.some((match) => match.kind === kind));
     const list = (names, word = "and") => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${word} ${names.at(-1)}`;
-    const uncovered = quiet.filter((kind) => hazardStatus[kind].uncovered), failed = quiet.filter((kind) => hazardStatus[kind].error);
+    const uncovered = quiet.filter((kind) => hazardStatus[kind].uncovered), failed = kinds.filter((kind) => hazardStatus[kind].error);
     const partly = quiet.filter((kind) => !hazardStatus[kind].error && hazardStatus[kind].unchecked);
     const clear = quiet.filter((kind) => !hazardStatus[kind].error && !hazardStatus[kind].unchecked && hazardStatus[kind].checkedAt);
     const unplaced = hazardStatus.warning?.unplaced;
-    if (clear.length) lines.push({ id: "clear", title: hazards.length ? "No other hazard alerts for you" : "No hazard alerts for you", detail: `Checked ${list(clear.map((kind) => hazardName(kind, hazardStatus[kind])))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}${unplaced ? `. ${unplaced} severe ${unplaced === 1 ? "warning has" : "warnings have"} no usable map area` : ""}`, urgent: false });
+    if (clear.length) lines.push({ id: "clear", title: `No ${hazards.length ? "other " : ""}hazard alerts ${unplaced ? "found " : ""}for you`, detail: `Checked ${list(clear.map((kind) => hazardName(kind, hazardStatus[kind])))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}${unplaced ? `. ${unplaced} severe ${unplaced === 1 ? "warning has" : "warnings have"} no usable map area` : ""}`, urgent: false });
     if (partly.length) lines.push({ id: "failed", title: `Still checking ${list(partly.map((kind) => hazardName(kind, hazardStatus[kind])))}`, detail: `${partly.reduce((sum, kind) => sum + hazardStatus[kind].unchecked, 0)} areas to go`, urgent: false });
     if (failed.length) lines.push({ id: "failed", title: `Could not check ${list(failed.map((kind) => hazardName(kind, hazardStatus[kind])))}`, detail: "Stormtrace keeps trying. Check the official source.", urgent: false });
     if (uncovered.length) lines.push({ id: "failed", title: `No ${list(uncovered.map((kind) => HAZARD_KINDS[kind]), "or")} from Stormtrace here`, detail: "It has no official source for this place. Check your national weather service.", urgent: false });
     return lines;
   }
 
-  /** From when lightning near a place is known once its satellites have been asked for the first time. */
-  const lightningLookBack = (place, radiusMiles, now) => now - ([...satellitesNear(place, radiusMiles)].every((id) => id === "meteosat") ? 55 : 15) * MINUTE;
+  /** How far back a satellite's lightning is read when it starts, or starts again after a break. */
+  const LOOK_BACK_MS = { goes19: 15 * MINUTE, goes18: 15 * MINUTE, meteosat: 55 * MINUTE };
+  /**
+   * From when each satellite's lightning is known without a break. A computer that slept or was offline for longer than the
+   * satellite reads back has missed something, and nobody may call that time quiet. The window and the service pass it on.
+   */
+  class LightningCoverage {
+    constructor(value, now) {
+      this.spans = new Map(Object.keys(LOOK_BACK_MS).filter((id) => {
+        const span = value?.[id]; return Array.isArray(span) && span.length === 2 && span.every(Number.isFinite) && span[0] <= span[1] && span[1] <= now;
+      }).map((id) => [id, [...value[id]]]));
+    }
+    heard(id, now) {
+      const span = this.spans.get(id), back = LOOK_BACK_MS[id];
+      if (!back) return;
+      if (span && now >= span[1] && now - span[1] <= back) span[1] = now; else this.spans.set(id, [now - back, now]);
+    }
+    /** Null while one of them has yet to answer, or has not answered for too long. */
+    since(ids, now) {
+      const spans = [...ids].map((id) => this.spans.get(id));
+      return spans.length && spans.every((span, index) => span && now - span[1] <= LOOK_BACK_MS[[...ids][index]]) ? Math.max(...spans.map((span) => span[0])) : null;
+    }
+    toJSON() { return Object.fromEntries(this.spans); }
+  }
   /** What two watchers announced, together. Forgetting nothing means that nothing is said twice. */
   function mergeAnnounced(a, b) {
     const same = a.alerted && b.alerted && a.alerted.place === b.alerted.place, join = (x, y, limit) => [...new Set([...(x || []), ...(y || [])])].slice(-limit);
     return {
       alerted: same ? { place: b.alerted.place, files: join(a.alerted.files, b.alerted.files, 150) } : b.alerted || a.alerted || null,
-      notified: join(a.notified, b.notified, C.HazardAlerts.MAX_NOTIFIED), lastAlertAt: Math.max(a.lastAlertAt || 0, b.lastAlertAt || 0),
+      notified: join(a.notified, b.notified, C.HazardAlerts.MAX_NOTIFIED), lastAlertAt: Math.max(a.lastAlertAt || 0, b.lastAlertAt || 0), lastStormAt: Math.max(a.lastStormAt || 0, b.lastStormAt || 0),
     };
   }
-  Object.assign(C, { lightningLookBack, mergeAnnounced, COMPASS_POINTS: POINTS, milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
+  Object.assign(C, { LightningCoverage, mergeAnnounced, COMPASS_POINTS: POINTS, milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, homeSatellites, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
 })();

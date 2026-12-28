@@ -18,13 +18,13 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
 /** A watcher on a clock of its own, with satellites that answer what the test puts in `next`. */
-function rig({ hazards = {}, notify = () => true } = {}) {
+function rig({ hazards = {}, notify = () => true, rain = null } = {}) {
   let now = start, slept = 0, timerId = 0; const timers = new Map(), shown = [];
   const setTimer = (callback, delay) => { timers.set(timerId += 1, { callback, at: now + delay }); return timerId; }, clearTimer = (id) => timers.delete(id);
   const provider = (id) => ({ id, satellite: C.LIGHTNING_SATELLITES.find((item) => item.id === id), interval: 20000, next: [], polls: 0, restarts: 0, restart() { this.restarts += 1; }, async poll() { this.polls += 1; if (this.fail) throw new Error("offline"); return { since: null, complete: false, ...(this.next.shift() || { records: [] }), health: {} }; } });
   const providers = [provider("goes19"), provider("goes18"), provider("meteosat")]; let sets = 0;
   const sources = { warnings: async (id) => ({ records: hazards[id] || (id === "metoffice-warnings-esri" && hazards.warnings) || [] }), floods: async () => [], floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return hazards.quakes || []; } };
-  const watcher = new Watcher({ providers: () => { sets += 1; return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
+  const watcher = new Watcher({ rain, providers: () => { sets += 1; return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
   // The time of day moves, by sleep or by hand; timers and the clock that nobody can set do not.
   function setClock(ms) { now += ms; slept += ms; for (const timer of timers.values()) timer.at += ms; }
   return {
@@ -158,12 +158,12 @@ test("the window and the service speak in turn, and a failed service is asked ag
 
 test("settings from the window are bounded", () => {
   assert.deepEqual(readWatchSettings({ place: { lat: 100, lon: 0 }, radiusMiles: 5000, notifications: "yes", hazardAlerts: { warnings: true, quakeMagnitude: 9 } }),
-    { place: null, radiusMiles: 20, notifications: false, keepWatching: false, lightning: true, hazardAlerts: { warnings: true, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 } });
+    { place: null, radiusMiles: 20, notifications: false, keepWatching: false, lightning: true, hazardAlerts: { warnings: true, floods: false, quakes: false, storms: false, quakeMagnitude: 5, quakeRadiusMiles: 300 }, rainOutlook: false });
   assert.deepEqual(readWatchSettings({ place: { lat: 1, lon: 2, accuracy: 5 } }).place, { lat: 1, lon: 2 }); assert.equal(readWatchSettings(null).place, null);
 });
 
 test("the card says what is nearby, what is not, and what could not be checked", () => {
-  const now = start, line = (extra) => C.glanceLines({ place: home, radiusMiles: 20, now, lightning: { covered: true, state: "watching", closest: null }, ...extra });
+  const now = start, line = (extra) => C.glanceLines({ place: home, radiusMiles: 20, now, lightning: { covered: true, state: "watching", since: now - 60 * MINUTE, closest: null }, ...extra });
   assert.equal(line({ place: null })[0].id, "place"); assert.equal(line({})[0].title, "No lightning nearby");
   const near = line({ lightning: { covered: true, state: "watching", closest: { miles: 12.4, at: now - 4 * MINUTE, direction: "south-west" } } })[0];
   assert.deepEqual(near, { id: "lightning", title: "Lightning 12 miles away, south-west", detail: "Closest in the past hour, 4 min ago", urgent: true });
@@ -302,8 +302,66 @@ test("a window that comes back late, a changed clock and a changed place do not 
 test("quiet is only claimed for the time that was watched", async () => {
   const { watcher, advance, now } = rig(); watcher.release(settings()); await settle(); const line = () => watcher.glance().find((item) => item.id === "lightning").detail;
   assert.equal(line(), "None seen within 100 miles in the past 15 minutes"); await advance(50 * MINUTE); assert.equal(line(), "None seen within 100 miles in the past hour");
-  const reply = watcher.hold(settings()); assert.equal(reply.watchedSince, start - 15 * MINUTE);
-  watcher.release(settings({ watchedSince: now() - 20 * MINUTE, closest: { miles: 30.2, at: now() - 5 * MINUTE, direction: "west" } })); await settle();
+  const reply = watcher.hold(settings()); assert.deepEqual(reply.coverage.goes19[0], start - 15 * MINUTE);
+  watcher.release(settings({ coverage: { goes19: [now() - 20 * MINUTE, now()], goes18: [now(), 5], junk: 1 }, closest: { miles: 30.2, at: now() - 5 * MINUTE, direction: "west" } })); await settle();
   assert.equal(watcher.glance()[0].title, "Lightning 30 miles away, west"); await advance(56 * MINUTE); assert.equal(line(), "None seen within 100 miles in the past hour");
   watcher.release(settings({ closest: { miles: 3, at: now(), direction: "<b>" } })); await settle(); assert.match(line(), /^None seen/);
+});
+
+test("the time that is called quiet starts again after a break, for each satellite", async () => {
+  const at = start, coverage = new C.LightningCoverage({ goes19: [at - 60 * MINUTE, at], goes18: [at, at - 1], meteosat: "x", other: [1, 2] }, at);
+  assert.deepEqual(coverage.toJSON(), { goes19: [at - 60 * MINUTE, at] }); assert.equal(coverage.since(["goes19"], at), at - 60 * MINUTE); assert.equal(coverage.since(["goes19", "goes18"], at), null);
+  coverage.heard("goes19", at + 14 * MINUTE); assert.equal(coverage.since(["goes19"], at + 14 * MINUTE), at - 60 * MINUTE); assert.equal(coverage.since(["goes19"], at + 40 * MINUTE), null, "nothing heard for too long");
+  coverage.heard("goes19", at + 40 * MINUTE); assert.equal(coverage.since(["goes19"], at + 40 * MINUTE), at + 25 * MINUTE); assert.equal(coverage.since([], at), null);
+  const { watcher, advance } = rig(), line = () => watcher.glance().find((item) => item.id === "lightning"); watcher.release(settings()); await settle(); await advance(50 * MINUTE); assert.match(line().detail, /past hour$/);
+  await advance(3 * 60 * MINUTE, { asleep: true }); assert.equal(line().title, "Checking for lightning"); await advance(MINUTE); assert.match(line().detail, /in the past 1[56] minutes$/);
+});
+
+test("the window's heartbeat stays single, asks again soon after a lost answer and stops when it closes", async () => {
+  const timers = new Map(), sent = []; let id = 0, fail = false;
+  const turns = globalThis.StormtraceWatch.create({ describe: () => ({}), onReply() {}, storage: null, setTimer: (fn, ms) => { timers.set(id += 1, { fn, ms }); return id; }, clearTimer: (key) => timers.delete(key),
+    fetch: async (_url, options) => { sent.push(JSON.parse(options.body).action); if (fail) throw new Error("lost"); return { ok: true, json: async () => ({ supported: true }) }; } });
+  await Promise.all([turns.start(), turns.start()]); assert.equal(timers.size, 1); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [60000]);
+  fail = true; for (const expected of [2000, 2000, 2000, 60000]) { const [[key, { fn }]] = timers; timers.delete(key); await fn(); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [expected]); }
+  const [[, { fn: late }]] = timers; fail = false; await turns.release(); await late(); assert.equal(timers.size, 0); assert.equal(sent.at(-1), "release");
+});
+
+test("an alert that did not get through is not handed over as shown", async () => {
+  const { watcher, providers, shown } = rig({ notify: () => false }); providers[0].next.push({ records: [flash(start)] }); watcher.release(settings()); await settle();
+  assert.equal(shown.length, 1); const reply = watcher.hold(settings()); assert.equal(reply.lastAlertAt, 0); assert.equal(reply.alerted?.files?.length ?? 0, 0);
+  // The window opens while the notification is still on its way.
+  const warning = { id: "w", observedAt: start, validFrom: start, validTo: start + 60 * MINUTE, geometry: { type: "Polygon", coordinates: [[[-5, 50], [-3, 50], [-3, 51], [-5, 51], [-5, 50]]] }, domainPayload: { badge: "RED", title: "WIND" } };
+  for (const works of [false, true]) {
+    let answer; const slow = rig({ hazards: { warnings: [warning] }, notify: () => new Promise((resolve) => { answer = resolve; }) }), on = settings({ place: { lat: 50.4, lon: -4.1 }, hazardAlerts: { warnings: true } });
+    slow.watcher.release(on); await settle(); assert.deepEqual(slow.watcher.hold(on).notified, []); answer(works); await settle(); assert.equal(slow.watcher.hold(on).notified.length, works ? 1 : 0);
+  }
+});
+
+test("a storm on its way and the radar's rain reach the card and, when asked for, one alert", async (context) => {
+  const approaching = C.approachingStorm, stormLine = C.stormLine, rainLine = C.rainLine; context.after(() => Object.assign(C, { approachingStorm: approaching, stormLine, rainLine }));
+  let confidence = "fair", state = "approaching"; const seen = [], asked = [];
+  C.approachingStorm = ({ cells }) => { seen.push(cells.length); return { state, confidence, arrival: { from: start, to: start + 1 } }; }; C.stormLine = () => ({ title: "Storm heading your way", detail: "Estimate.", urgent: true });
+  C.rainLine = (result) => ({ title: result.state, detail: "Estimate.", urgent: false });
+  const rain = { check: async (place) => { asked.push(place); return { result: asked.length === 2 ? null : { state: "dry" }, source: "x", reason: asked.length === 2 ? "stale" : null }; } };
+  const { watcher, providers, shown, advance } = rig({ rain }), on = settings({ rainOutlook: true, hazardAlerts: { storms: true } }), ids = () => watcher.glance().map(({ id }) => id);
+  providers[0].next.push({ records: [flash(start - 5 * MINUTE, 41), flash(start - 5 * MINUTE, 48)] }); watcher.release(on); await settle(); await advance(MINUTE);
+  assert.equal(seen.at(-1), 2, "also lightning far away, which tells how far the satellite has reported"); assert.ok(ids().includes("storm") && ids().includes("rain")); assert.deepEqual(asked, [on.place]);
+  const storms = () => shown.filter(({ kind }) => kind === "storm"); assert.equal(storms().length, 1); assert.match(storms()[0].body, /Not an official warning\.$/); await advance(20 * MINUTE); assert.equal(storms().length, 1); assert.equal(asked.length, 3);
+  assert.ok(watcher.hold(on).lastStormAt > 0); watcher.release({ ...on, rainOutlook: false }); await settle(); assert.ok(!ids().includes("rain")); assert.equal(asked.length, 3);
+  for (const [other, sure] of [["leaving", "good"], ["approaching", "low"]]) { state = other; confidence = sure; assert.equal(C.stormAlertDue({ result: C.approachingStorm({ cells: [] }) }, 0, start), false); }
+  assert.equal(C.stormAlertDue({ result: { state: "approaching", confidence: "good", arrival: {} }, inside: true }, 0, start), false);
+  const now = start, dry = { state: "dry" }; assert.equal(C.rainStatus({ result: null, reason: "decoder" }, now), null);
+  assert.match(C.rainStatus({ result: null, reason: "decoder" }, now, { reasons: true }).title, /radar setup/); assert.ok(C.rainStatus({ reason: "<b>" }, now, { reasons: true }).title);
+  // A failed check leaves the last result, which knows its own age; any other answer replaces it.
+  assert.equal(C.nextRain({ result: dry }, { result: null, reason: "unavailable" }).result, dry); assert.equal(C.nextRain({ result: dry }, { result: null, reason: "stale" }).result, null); assert.equal(C.nextRain(null, { result: null, reason: "unavailable" }).result, null);
+});
+
+test("a lost first answer is asked for again before the page goes on, and a stopped watch forgets its place", async () => {
+  let tries = 0; const replies = [], turns = globalThis.StormtraceWatch.create({ describe: () => ({}), onReply: (reply) => replies.push(reply), storage: null, setTimer: () => 1, clearTimer() {},
+    fetch: async () => { tries += 1; if (tries === 1) throw new Error("lost"); return { ok: true, json: async () => ({ supported: true, notified: ["a"] }) }; } });
+  await turns.start(); assert.equal(tries, 2); assert.deepEqual(replies.map(({ notified }) => notified), [["a"]]);
+  const { watcher, providers } = rig(); providers[0].next.push({ records: [flash(start)] }); watcher.release(settings()); await settle(); assert.ok(watcher.announced.alerted.place);
+  watcher.release(settings({ keepWatching: false })); assert.equal(watcher.hold({}).alerted, null);
+  // A 20 mile circle here is GOES-18's alone, but the card speaks of 100 miles.
+  assert.deepEqual([[...C.satellitesNear({ lat: 0, lon: -107.5 }, 20)], [...C.homeSatellites({ lat: 0, lon: -107.5 })].sort()], [["goes18"], ["goes18", "goes19"]]);
 });

@@ -293,6 +293,7 @@
               <div><span>In radius · last hour</span><strong id="nearbyCount">—</strong></div>
               <div><span>Closest</span><strong id="closestStrike">—</strong></div>
             </div>
+            <div class="outlook" id="outlook" hidden></div>
 
             <div class="radius-control">
               <div class="range-labels">
@@ -319,8 +320,17 @@
               </span>
             </label>
 
+            <label class="alert-row">
+              <span><strong>Rain timing</strong><small>Estimates from radar when rain may start or stop at your location. Uses up to about 10 MB an hour.</small></span>
+              <span class="switch">
+                <input id="rainOutlookToggle" type="checkbox" role="switch" />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </span>
+            </label>
+
             <fieldset class="hazard-alert-options" aria-describedby="hazardAlertStatus">
               <legend>Also alert me about</legend>
+              <label class="check-row"><input id="alertStorms" type="checkbox" /><span><strong>Storms heading your way</strong><small>Estimated from lightning · many storms form without warning</small></span></label>
               <label class="check-row"><input id="alertWarnings" type="checkbox" /><span><strong>Severe weather warnings</strong><small>UK, US, Canada and most of Europe</small></span></label>
               <label class="check-row"><input id="alertFloods" type="checkbox" /><span><strong>Flood warnings</strong><small>Environment Agency · England</small></span></label>
               <label class="check-row"><input id="alertQuakes" type="checkbox" /><span><strong>Earthquakes</strong><small>USGS · worldwide</small></span></label>
@@ -700,6 +710,9 @@
     <script src="/core/lightning-feed.js"></script>
     <script src="/core/hazard-alerts.js"></script>
     <script src="/core/watch.js"></script>
+    <script src="/core/storm-track.js"></script>
+    <script src="/core/rain-nowcast.js"></script>
+    <script src="/core/outlook.js"></script>
     <script src="/core/xml.js"></script>
     <script src="/core/cap.js"></script>
     <script src="/core/warning-outlines.js"></script>

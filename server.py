@@ -114,7 +114,7 @@ class Handler(SimpleHTTPRequestHandler):
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
             if not self.is_json(): return self.send_json(415, {})
             return self.send_json(202, RADAR_SETUP.start())
-        if self.path == "/api/bar-status":
+        if urlparse(self.path).path == "/api/bar-status":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
             if not self.is_json(): return self.send_json(415, {})
             try:
@@ -125,6 +125,16 @@ class Handler(SimpleHTTPRequestHandler):
                 BAR_ALERT, BAR_GLANCE = alert, glance
                 return self.send_json(200, {"alert": current_bar_alert(now)})
             except (ValueError, TypeError, AttributeError): return self.send_json(400, {})
+        if urlparse(self.path).path == "/api/rain":
+            if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
+            if not self.is_json(): return self.send_json(415, {})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if size < 0 or size > 1000: return self.send_json(413, {})
+                place = json.loads(self.rfile.read(size))["place"]
+                if not (-90 <= place["lat"] <= 90 and -180 <= place["lon"] <= 180): raise ValueError
+            except (ValueError, TypeError, KeyError): return self.send_json(400, {})
+            return self.send_json(200, {"result": None, "source": None, "reason": "unsupported"})
         if urlparse(self.path).path == "/api/watch":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
             if not self.is_json(): return self.send_json(415, {})
@@ -164,6 +174,8 @@ class Handler(SimpleHTTPRequestHandler):
             })
         if parsed.path == "/api/watch":
             return self.send_json(200, WATCH)
+        if parsed.path == "/api/rain":
+            return self.send_json(405, {})
         if parsed.path == "/api/update":
             return self.update_check()
         if parsed.path == "/api/theme":

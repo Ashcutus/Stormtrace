@@ -360,7 +360,6 @@ def features(raw, limit):
     rows = raw['features']
     require(len(rows) <= limit and not raw.get('exceededTransferLimit')
             and not (raw.get('properties') or {}).get('exceededTransferLimit'))
-    require(all(f.get('type') == 'Feature' and isinstance(f.get('properties'), dict) for f in rows))
     return rows
 
 
@@ -419,12 +418,15 @@ def read_each(rows, read):
 def normalize_nws(raw, fetched):
     alerts, areas = raw
     joined = {}
-    for row in features(areas, 5000):
+    def read_area(row):
         p = row['properties']
-        id = string(p.get('cap_id'), True)
-        group = joined.setdefault(id, {'shapes': [], 'sig': None})
-        group['shapes'].extend(polygons(row.get('geometry')))
+        group = joined.setdefault(string(p.get('cap_id'), True), {'shapes': [], 'sig': None, 'missing': False})
         group['sig'] = group['sig'] or string(p.get('sig') or '') or None
+        try:
+            group['shapes'].extend(polygons(row.get('geometry')))
+        except (HazardError, KeyError, TypeError, AttributeError):
+            group['missing'] = True
+    read_each(features(areas, 5000), read_area)
     records = []
     def read(row):
         p = row['properties']
@@ -432,7 +434,7 @@ def normalize_nws(raw, fetched):
         id = string(p['id'], True)
         title = wording(p['event'])
         require(title.strip())
-        group = joined.get(id, {'shapes': [], 'sig': None})
+        group = joined.get(id, {'shapes': [], 'sig': None, 'missing': False})
         suffix = re.search(r'\b(Warning|Watch|Advisory|Statement)\s*$', title, re.I)
         badge = suffix[1].upper() if suffix else {'W':'WARNING','A':'WATCH','Y':'ADVISORY','S':'STATEMENT'}.get(group['sig'], 'STATEMENT')
         native = {k: string(p.get(k), True) for k in ('severity', 'certainty', 'urgency')}
@@ -441,17 +443,19 @@ def normalize_nws(raw, fetched):
         # The office's own page for this type of warning. The alert's address in the feed is data, not a page to read.
         office = re.fullmatch(r'[A-Z0-9]{3}([A-Z]{3})', str((((p.get('parameters') or {}).get('AWIPSidentifier') or [''])[0])))
         link = 'https://forecast.weather.gov/wwamap/wwatxtget.php?' + urlencode({'cwa': office[1], 'wwa': title.strip().lower()}) if office else SOURCES['nws-warnings']['homepage']
-        geometry = multi(group['shapes'])
+        # Some alerts bring an area of their own that the other feed does not have yet.
+        geometry = multi(group['shapes'] or polygons(row.get('geometry')))
         r = warning('nws-warnings', id, fetched, issued, instant(p.get('onset') or p.get('effective')) or issued,
                     instant(p.get('ends') or p['expires']), title=title, badge=badge, area=wording(p['areaDesc']),
                     url=link, severity=native, authority=string(p.get('senderName') or '') or None,
                     headline=wording(p.get('headline')), body=wording(p.get('description')),
                     instruction=wording(p.get('instruction')), geometry=geometry,
+                    geometryNote='Some warning areas are unavailable on the map.' if geometry and group['missing'] else '',
                     major=bool(suffix and suffix[1].lower() == 'warning' and native['severity'] in ('Extreme', 'Severe')))
         r['displayPriority'] = {'Extreme':'urgent','Severe':'high','Moderate':'normal','Minor':'low'}.get(native['severity'], 'normal')
         r['provenance'].update(sourceUrl=URLS['nws-warnings'][0], areaSourceUrl=URLS['nws-warnings'][1],
                                sourceTimes={k: p.get(k) for k in ('sent', 'effective', 'onset', 'ends', 'expires')},
-                               transformations=['nws-cap-id-area-join'] if geometry else [])
+                               transformations=['nws-cap-id-area-join'] if group['shapes'] else [])
         records.append(r)
     unreadable = read_each(features(alerts, 2000), read)
     return unique(records), unreadable

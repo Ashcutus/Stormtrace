@@ -16,7 +16,7 @@ export function decodePng(input, { maxPixels = 8_000_000 } = {}) {
     const length = file.readUInt32BE(at), kind = file.toString("latin1", at + 4, at + 8), body = file.subarray(at + 8, at + 8 + length);
     if (at + 12 + length > file.length) throw new Error("truncated PNG");
     // A damaged picture must not pass for lightning that was seen, or for a quiet sky.
-    if (checksum(file.subarray(at + 4, at + 8 + length)) !== file.readUInt32BE(at + 8 + length) || (kind === "IHDR") !== (at === 8) || (kind === "IHDR" && length !== 13)) throw new Error("malformed PNG");
+    if (checksum(file.subarray(at + 4, at + 8 + length)) !== file.readUInt32BE(at + 8 + length) || (kind === "IHDR") !== (at === 8) || (kind === "IHDR" && (length !== 13 || body[10] || body[11]))) throw new Error("malformed PNG");
     if (kind === "IHDR") header = { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], colour: body[9], interlaced: body[12] };
     else if (kind === "PLTE") palette = body;
     else if (kind === "tRNS") clear = body;

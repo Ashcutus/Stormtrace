@@ -15,7 +15,8 @@ import { MetOfficeWarningsProvider } from "./providers/metoffice-warnings.js";
 
 import { sanitizeDiagnostics } from "./platform/diagnostics.js";
 import { sanitizeBarStatus, currentBarAlert, sanitizeGlance, currentGlance } from "./platform/bar-status.js";
-import { Watcher, createLightningProviders } from "./platform/watcher.js";
+import { RainWatch } from "./platform/rain-watch.js";
+import { Watcher, createLightningProviders, readWatchSettings } from "./platform/watcher.js";
 import { createNotifier } from "./platform/notify.js";
 const mapOverlays = new MapOverlayProvider();
 const diagnosticsEnabled = process.env.STORMTRACE_DIAGNOSTICS === "1";
@@ -41,10 +42,12 @@ const contentTypes = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
-export function createStormtraceServer({ hazardProviders = Object.fromEntries(PUBLIC_HAZARD_IDS.map((id) => [id, new PublicHazardProvider({ id, worker: previous => publicHazardWorker(ROOT, id, previous) })])), publicRadarProviders = Object.fromEntries(['opera-radar', 'noaa-conus', 'noaa-alaska', 'noaa-hawaii', 'noaa-carib', 'noaa-guam', 'noaa-ptype-conus', 'noaa-ptype-alaska', 'noaa-ptype-hawaii', 'noaa-ptype-carib', 'noaa-ptype-guam', 'eccc-rain', 'eccc-snow', 'eccc-ptype'].map((source) => [source, new RadarResourceProvider({ id: core.radarProviderId(source), source, worker: (operation, key) => radarWorker(ROOT, operation, key, source) })])), earthquakesProvider = new USGSEarthquakeProvider(), floodsProvider = new EnglandFloodProvider(), radarProvider = new MetOfficeRadarProvider({ worker: (operation, key) => radarWorker(ROOT, operation, key) }), warningsProvider = new MetOfficeWarningsProvider({ apiKey: readLocalSetting(ROOT, "METOFFICE_WARNINGS_API_KEY"), log: (entry) => console.info(JSON.stringify(entry)) }), radarSetup = null, watcher = null } = {}) {
+export function createStormtraceServer({ hazardProviders = Object.fromEntries(PUBLIC_HAZARD_IDS.map((id) => [id, new PublicHazardProvider({ id, worker: previous => publicHazardWorker(ROOT, id, previous) })])), publicRadarProviders = Object.fromEntries(['opera-radar', 'noaa-conus', 'noaa-alaska', 'noaa-hawaii', 'noaa-carib', 'noaa-guam', 'noaa-ptype-conus', 'noaa-ptype-alaska', 'noaa-ptype-hawaii', 'noaa-ptype-carib', 'noaa-ptype-guam', 'eccc-rain', 'eccc-snow', 'eccc-ptype'].map((source) => [source, new RadarResourceProvider({ id: core.radarProviderId(source), source, worker: (operation, key) => radarWorker(ROOT, operation, key, source) })])), earthquakesProvider = new USGSEarthquakeProvider(), floodsProvider = new EnglandFloodProvider(), radarProvider = new MetOfficeRadarProvider({ worker: (operation, key) => radarWorker(ROOT, operation, key) }), warningsProvider = new MetOfficeWarningsProvider({ apiKey: readLocalSetting(ROOT, "METOFFICE_WARNINGS_API_KEY"), log: (entry) => console.info(JSON.stringify(entry)) }), radarSetup = null, watcher = null, rain = null } = {}) {
   // A finished setup clears radar caches so the new decoder is used straight away.
   radarSetup ||= new RadarSetup({ root: ROOT, onDone: () => [radarProvider, ...Object.values(publicRadarProviders)].forEach((provider) => provider.invalidate?.()) });
+  rain ||= new RainWatch({ providers: { "metoffice-radar": radarProvider, ...publicRadarProviders } });
   watcher ||= new Watcher({
+    rain,
     providers: () => createLightningProviders({ root: ROOT }), notify: createNotifier({ root: ROOT }),
     sources: {
       warnings: (id) => hazardProviders[id].current(),
@@ -54,7 +57,7 @@ export function createStormtraceServer({ hazardProviders = Object.fromEntries(PU
     },
   });
   return createServer((request, response) => {
-    handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, watcher).catch((error) => {
+    handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, watcher, rain).catch((error) => {
       console.error(`Request failed: ${error.message}`);
       if (!response.headersSent) json(response, 500, { error: "Internal server error" });
       else response.destroy();
@@ -62,7 +65,7 @@ export function createStormtraceServer({ hazardProviders = Object.fromEntries(PU
   });
 }
 
-async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, watcher) {
+async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, watcher, rain) {
   let url;
   try {
     url = new URL(request.url || "/", `http://${request.headers.host || `${HOST}:${PORT}`}`);
@@ -98,6 +101,14 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
     if (status) return json(response, status, {});
     if (!["hold", "release"].includes(value?.action)) return json(response, 400, {});
     return json(response, 200, value.action === "hold" ? watcher.hold(value) : watcher.release(value));
+  }
+  if (url.pathname === "/api/rain") {
+    if (request.method !== "POST") return json(response, 405, {});
+    // The place stays on this computer: only whole radar pictures are asked for, and nothing is written down.
+    const { status, value } = await readOwnJson(request, 1000);
+    if (status) return json(response, status, {});
+    const { place } = readWatchSettings(value);
+    return place ? json(response, 200, await rain.check(place)) : json(response, 400, {});
   }
   if (url.pathname === "/api/health") {
     return json(response, 200, {
