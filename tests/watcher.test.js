@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
+import C from "../core/index.js";
+import "../client/watch.js";
+import { decodePng } from "../platform/png.js";
+import { createNotifier, plainText } from "../platform/notify.js";
+import { sanitizeGlance } from "../platform/bar-status.js";
+import { Watcher, createLightningProviders, readWatchSettings } from "../platform/watcher.js";
+import { createStormtraceServer } from "../server.js";
+
+const MINUTE = 60000, start = Date.UTC(2026, 11, 28, 12, 2), home = { lat: 40, lon: -74 };
+const root = fileURLToPath(new URL("..", import.meta.url));
+const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+/** A watcher on a clock of its own, with satellites that answer what the test puts in `next`. */
+function rig({ hazards = {} } = {}) {
+  let now = start, timerId = 0; const timers = new Map(), shown = [];
+  const setTimer = (callback, delay) => { timers.set(timerId += 1, { callback, at: now + delay }); return timerId; }, clearTimer = (id) => timers.delete(id);
+  const provider = (id) => ({ id, satellite: C.LIGHTNING_SATELLITES.find((item) => item.id === id), interval: 20000, next: [], polls: 0, restarts: 0, restart() { this.restarts += 1; }, async poll() { this.polls += 1; if (this.fail) throw new Error("offline"); return { since: null, complete: false, ...(this.next.shift() || { records: [] }), health: {} }; } });
+  const providers = [provider("goes19"), provider("goes18"), provider("meteosat")];
+  const sources = { warnings: async () => hazards.warnings || [], floods: async () => [], floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return hazards.quakes || []; } };
+  const watcher = new Watcher({ providers, sources, notify: (message) => { shown.push(message); }, now: () => now, setTimer, clearTimer });
+  return {
+    watcher, providers, shown, timers, now: () => now,
+    async advance(ms, { asleep = false } = {}) {
+      const target = now + ms;
+      if (asleep) now = target;
+      for (;;) {
+        const due = [...timers].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]); now = Math.max(now, due[1].at); due[1].callback(); await settle();
+      }
+      now = target; await settle();
+    },
+  };
+}
+const settings = (extra = {}) => ({ place: home, radiusMiles: 20, notifications: true, keepWatching: true, hazardAlerts: {}, ...extra });
+const flash = (time, lat = 40.05, lon = -74.05, file = time) => ({ id: `goes19:${time}:${lat}`, satellite: "goes19", time, lat, lon, flashes: 1, provenance: { observedAt: file, transformations: [] } });
+
+test("the service watches only when the window lets go or stops answering, and only when asked to", async () => {
+  const { watcher, providers, advance } = rig();
+  assert.equal(watcher.hold(settings()).mode, "window"); await settle(); assert.equal(providers[0].polls, 0);
+  assert.equal(watcher.release(settings()).mode, "background"); await settle();
+  assert.equal(providers[0].polls, 1); assert.equal(providers[2].polls, 0, "only the satellite that sees the place");
+  assert.equal(watcher.hold(settings()).mode, "window"); const polls = providers[0].polls;
+  await advance(2 * MINUTE); assert.equal(providers[0].polls, polls, "stopped while the window is there");
+  await advance(2 * MINUTE); assert.equal(watcher.mode, "background", "the window stopped answering");
+  assert.equal(watcher.release(settings()).mode, "background", "letting go twice changes nothing");
+  watcher.stop(); assert.equal(watcher.mode, "off");
+  assert.equal(rig().watcher.release(settings({ keepWatching: false })).mode, "off");
+  assert.equal(rig().watcher.release(settings({ place: null })).mode, "off");
+  const quiet = rig(); quiet.watcher.hold(settings({ keepWatching: false })); await quiet.advance(5 * MINUTE);
+  assert.equal(quiet.watcher.mode, "off"); assert.equal(quiet.watcher.settings, null, "place and settings are forgotten"); assert.equal(quiet.timers.size, 0);
+});
+
+test("a computer that slept gives its window time to answer", async () => {
+  const { watcher, advance } = rig();
+  watcher.hold(settings()); await advance(60 * MINUTE, { asleep: true }); assert.equal(watcher.mode, "window");
+  await advance(4 * MINUTE); assert.equal(watcher.mode, "background");
+});
+
+test("nearby lightning is announced once, across the window and the service, with a pause between alerts", async () => {
+  const { watcher, providers, shown, advance, now } = rig(), known = flash(start - MINUTE);
+  const alerted = { place: [home.lat, home.lon, 20].join(), files: [`goes19:${known.time}`] };
+  providers[0].next.push({ records: [known], since: start - 17 * MINUTE });
+  watcher.release(settings({ alerted, lastAlertAt: start - 10 * MINUTE })); await settle();
+  assert.equal(shown.length, 0, "the window already said so");
+  providers[0].next.push({ records: [flash(start, 40.05, -74.05), flash(start, 42, -74)] }); await advance(20000);
+  assert.equal(shown.length, 1); assert.equal(shown[0].kind, "lightning"); assert.match(shown[0].body, /^About \d+ miles? away · to the north-west · detected (just now|\d+ min ago)$/);
+  providers[0].next.push({ records: [flash(now())] }); await advance(20000); assert.equal(shown.length, 1, "within two minutes of the last");
+  assert.deepEqual(watcher.alert(), { kind: "lightning", title: "Lightning within 20 miles" });
+  const reply = watcher.hold(settings()); assert.equal(reply.alerted.files.length, 3); assert.equal(reply.lastAlertAt, start + 20000);
+  assert.equal(watcher.alert(), null, "the window speaks for itself again");
+});
+
+test("old lightning, quiet settings and paused lightning announce nothing", async () => {
+  const old = rig(); old.providers[0].next.push({ records: [flash(start - 6 * MINUTE)] }); old.watcher.release(settings()); await settle(); assert.equal(old.shown.length, 0);
+  const off = rig(); off.providers[0].next.push({ records: [flash(start - 1000)] }); off.watcher.release(settings({ notifications: false })); await settle();
+  assert.equal(off.shown.length, 0); assert.equal(off.watcher.alert().kind, "lightning", "the bar still shows it");
+  const paused = rig(); paused.watcher.release(settings({ lightning: false })); await paused.advance(MINUTE); assert.equal(paused.providers[0].polls, 0); assert.equal(paused.watcher.glance()[0].title, "Lightning is paused");
+});
+
+test("official warnings are announced once and stay new for the window when notifications are off", async () => {
+  const warning = { id: "w", observedAt: start, validFrom: start, validTo: start + 5 * 3600000, geometry: { type: "Polygon", coordinates: [[[-75, 39], [-73, 39], [-73, 41], [-75, 41], [-75, 39]]] }, domainPayload: { badge: "RED", title: "WIND" } };
+  const on = rig({ hazards: { warnings: [warning] } }); on.watcher.release(settings({ hazardAlerts: { warnings: true } })); await settle();
+  assert.equal(on.shown.length, 1); assert.match(on.shown[0].title, /^Red weather warning/);
+  const reply = on.watcher.hold(settings({ hazardAlerts: { warnings: true } })); assert.equal(reply.notified.length, 1);
+  on.watcher.release(settings({ hazardAlerts: { warnings: true }, notified: reply.notified })); await settle(); assert.equal(on.shown.length, 1);
+  const off = rig({ hazards: { warnings: [warning] } }); off.watcher.release(settings({ notifications: false, hazardAlerts: { warnings: true } })); await settle();
+  assert.equal(off.shown.length, 0); assert.deepEqual(off.watcher.hold(settings()).notified, []);
+});
+
+test("the window gets what was seen while it was closed until it says it has it", async () => {
+  const { watcher, providers, advance, now } = rig();
+  providers[0].next.push({ records: [flash(start - 20 * MINUTE), flash(start - 3 * MINUTE), flash(start - 3 * MINUTE + 1000)], since: start - 17 * MINUTE });
+  watcher.release(settings()); await settle();
+  await advance(10 * MINUTE); providers[0].next.push({ records: [flash(now())] }); await advance(20000);
+  const { lightning } = watcher.hold(settings()), cells = C.unpackCells(lightning.cells);
+  assert.deepEqual(cells.map((cell) => cell.flashes).sort(), [1, 2], "the part before the last quarter of an hour is the window's own");
+  assert.equal(watcher.hold(settings()).lightning.id, lightning.id, "offered again");
+  // Closed again before the archive had it: it is carried along instead of lost.
+  watcher.release(settings()); await settle(); const again = watcher.hold(settings()).lightning;
+  assert.notEqual(again.id, lightning.id); assert.equal(again.cells.length, 2);
+  assert.equal(watcher.hold({ ...settings(), received: again.id }).lightning, undefined); assert.equal(watcher.batch, null);
+});
+
+test("a long absence is kept as hours, without mixing in the minutes the window may hold itself", () => {
+  const from = Date.UTC(2026, 11, 28, 12), keeper = new C.LightningKeeper({ from, shared: from + 5 * MINUTE });
+  keeper.add({ records: [0, 5, 10, 15, 70].map((minutes) => flash(from + minutes * MINUTE + 1000)) }, "goes19");
+  keeper.tidy(from + 180 * MINUTE);
+  const cells = [...keeper.cells.values()], recent = cells.filter(C.isRecentCell), hours = cells.filter((cell) => !C.isRecentCell(cell));
+  assert.equal(recent.length, 2); assert.deepEqual(hours.map((cell) => cell.flashes).sort(), [1, 2]);
+  // More of the same hour later on adds to it.
+  keeper.add({ records: [flash(from + 20 * MINUTE)] }, "goes19"); keeper.tidy(from + 180 * MINUTE);
+  assert.equal([...keeper.cells.values()].reduce((sum, cell) => sum + cell.flashes, 0), 6);
+  keeper.tidy(from + 40 * 3600000); assert.equal(keeper.cells.size, 0, "a day at most");
+  // Whole files read again replace the count, and Meteosat's pictures are never added up.
+  const again = new C.LightningKeeper({ from }); again.add({ records: [flash(from + 1000)] }, "goes19"); again.add({ records: [flash(from + 1000), flash(from + 2000)], since: from }, "goes19");
+  assert.equal([...again.cells.values()][0].flashes, 2);
+  const picture = { ...flash(from), id: `cell:meteosat:${from}:200:-371`, satellite: "meteosat", latest: from + 5 * MINUTE, flashes: 7 };
+  again.add({ records: [picture], complete: true }, "meteosat"); again.add({ records: [picture], complete: true }, "meteosat"); assert.equal(again.cells.get(picture.id).flashes, 7);
+});
+
+test("handed-over lightning joins the archive without counting anything twice", () => {
+  const from = Date.UTC(2026, 11, 28, 12), cell = (id, flashes, extra = {}) => ({ id, satellite: "goes19", time: from, latest: from + 1000, lat: 40, lon: -74, flashes, ...extra });
+  const saved = [cell("cell:goes19:1:1:1", 5, { region: "kept" }), cell("cell:goes19:1:1:2", 9), cell("hour:goes19:1:1:1", 4)];
+  const { records, changed } = globalThis.StormtraceWatch.joinWatched(saved, [cell("cell:goes19:1:1:1", 8), cell("cell:goes19:1:1:2", 3), cell("hour:goes19:1:1:1", 2), cell("cell:goes19:1:1:3", 1)], () => ({ provider: "goes-glm" }));
+  const count = Object.fromEntries(records.map((record) => [record.id, record.flashes]));
+  assert.deepEqual(count, { "cell:goes19:1:1:1": 8, "cell:goes19:1:1:2": 9, "hour:goes19:1:1:1": 6, "cell:goes19:1:1:3": 1 });
+  assert.equal(changed.length, 3); assert.equal(records.find((record) => record.id === "cell:goes19:1:1:1").region, "kept"); assert.equal(records.find((record) => record.id === "cell:goes19:1:1:3").provenance.provider, "goes-glm");
+  assert.deepEqual(C.unpackCells([["cell:goes19:177000000000:1:1", "goes18", 1, 1, 1, 1, 1], ["x", "goes19", 1, 1, 1, 1, 1], null, ["cell:goes19:177000000000:1:1", "goes19", 1, 1, 95, 1, 1]]), []);
+});
+
+test("the window and the service speak in turn, and a failed service is asked again", async () => {
+  const sent = [], replies = [], timers = []; let fail = false; const stored = {};
+  const turns = globalThis.StormtraceWatch.create({
+    describe: () => ({ place: home }), onReply: (reply) => replies.push(reply), storage: { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; } },
+    setTimer: (callback) => timers.push(callback), clearTimer() {},
+    fetch: async (url, options) => { if (fail) throw new Error("offline"); assert.equal(url, "/api/watch"); sent.push(JSON.parse(options.body)); return { ok: true, json: async () => ({ supported: true, mode: "window", lightning: { id: "a", cells: [["cell:goes19:177000000000:1:1", "goes19", 1, 1, 1, 1, 1]] } }) }; },
+  });
+  await turns.start(); assert.equal(turns.supported, true); assert.equal(replies[0].lightning.cells.length, 1); assert.equal(sent[0].received, null);
+  turns.received("a"); assert.equal(stored["stormtrace:watch-batch"], "a"); await timers.pop()(); assert.equal(replies[1].lightning, null, "not taken twice"); assert.equal(sent[1].received, "a");
+  fail = true; await timers.pop()(); assert.equal(timers.length, 1, "asked again later"); fail = false;
+  const last = timers.pop()(); await turns.release(); await last; assert.deepEqual(sent.map((body) => body.action), ["hold", "hold", "hold", "release"]); assert.equal(timers.length, 0, "no more after letting go");
+});
+
+test("settings from the window are bounded", () => {
+  assert.deepEqual(readWatchSettings({ place: { lat: 100, lon: 0 }, radiusMiles: 5000, notifications: "yes", hazardAlerts: { warnings: true, quakeMagnitude: 9 } }),
+    { place: null, radiusMiles: 20, notifications: false, keepWatching: false, lightning: true, hazardAlerts: { warnings: true, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 } });
+  assert.deepEqual(readWatchSettings({ place: { lat: 1, lon: 2, accuracy: 5 } }).place, { lat: 1, lon: 2 }); assert.equal(readWatchSettings(null).place, null);
+});
+
+test("the card says what is nearby, what is not, and what could not be checked", () => {
+  const now = start, line = (extra) => C.glanceLines({ place: home, radiusMiles: 20, now, lightning: { covered: true, state: "watching", closest: null }, ...extra });
+  assert.equal(line({ place: null })[0].id, "place"); assert.equal(line({})[0].title, "No lightning nearby");
+  const near = line({ lightning: { covered: true, state: "watching", closest: { miles: 12.4, at: now - 4 * MINUTE, direction: "south-west" } } })[0];
+  assert.deepEqual(near, { id: "lightning", title: "Lightning 12 miles away, south-west", detail: "Closest in the past hour, 4 min ago", urgent: true });
+  assert.equal(line({ lightning: { covered: true, state: "watching", closest: { miles: 60, at: now, direction: "east" } } })[0].urgent, false);
+  assert.match(line({ lightning: { covered: false } })[0].title, /No lightning coverage/); assert.match(line({ lightning: { covered: true, state: "offline" } })[0].title, /unavailable/);
+  const hazards = line({ hazards: [{ kind: "warning", title: "Red weather warning at your location", body: "Met Office" }], hazardStatus: { warning: { checkedAt: now }, flood: { checkedAt: now - 3 * MINUTE }, earthquake: { error: true } } });
+  assert.deepEqual(hazards.map((item) => item.title), ["Red weather warning at your location", "No lightning nearby", "No flood warnings for you", "Could not check earthquakes"]);
+  assert.equal(hazards[2].detail, "Checked 3 min ago"); sanitizeGlance({ lines: hazards, until: Date.now() + 1000 });
+});
+
+test("notifications open Stormtrace, replace the last of their kind, and carry no markup", async () => {
+  const ran = []; let missing = false;
+  const run = (command, args, _options, done) => { ran.push([command, ...args]); if (missing && command === "omarchy-notification-send") done(Object.assign(new Error("missing"), { code: "ENOENT" })); else done(null, "41\n"); };
+  const notify = createNotifier({ root, run, log() {} });
+  assert.equal(await notify({ kind: "flood", title: "Flood Warning at your location", body: "Environment Agency: <img src=x> Tamar & Tavy\u0007. Check GOV.UK." }), true);
+  assert.equal(ran[0].at(-2), "--exec"); assert.match(ran[0].at(-1), /start-app\.sh$/); assert.ok(ran[0].includes("Environment Agency: img src=x Tamar and Tavy . Check GOV.UK.")); assert.ok(!ran[0].includes("-r"));
+  await notify({ kind: "flood", title: "Second", body: "" }); assert.equal(ran[1][ran[1].indexOf("-r") + 1], "41");
+  missing = true; await notify({ kind: "warning", title: "--exec", body: "text" }); assert.deepEqual(ran.at(-1).slice(-3), ["--", "--exec", "text"]); assert.equal(ran.at(-1)[0], "notify-send");
+  assert.equal(await createNotifier({ root, run: (_c, _a, _o, done) => done(new Error("no bus")), log() {} })({ kind: "x", title: "t", body: "" }), false); assert.equal(plainText("a".repeat(500), 10).length, 10);
+});
+
+/** A small PNG with the given filter on every row. */
+function png(width, height, pixel, { filter = 0, colour = 6 } = {}) {
+  const channels = { 2: 3, 6: 4 }[colour], stride = width * channels, plain = Buffer.alloc(stride * height), rows = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) plain.set(pixel(x, y).slice(0, channels), y * stride + x * channels);
+  for (let y = 0; y < height; y += 1) { rows[y * (stride + 1)] = filter; for (let x = 0; x < stride; x += 1) {
+    const at = y * stride + x, a = x >= channels ? plain[at - channels] : 0, b = y ? plain[at - stride] : 0, c = x >= channels && y ? plain[at - stride - channels] : 0, p = a + b - c;
+    const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+    rows[y * (stride + 1) + 1 + x] = plain[at] - [0, a, b, (a + b) >> 1, paeth][filter];
+  } }
+  const chunk = (kind, body) => { const head = Buffer.alloc(8); head.writeUInt32BE(body.length); head.write(kind, 4, "latin1"); return Buffer.concat([head, body, Buffer.alloc(4)]); };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = colour;
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+test("pictures are read without a browser, whatever their filters, and broken ones are refused", () => {
+  const pixel = (x, y) => [(x * 37) & 255, (y * 91) & 255, (x * y) & 255, x % 3 ? 255 : 90];
+  for (const filter of [0, 1, 2, 3, 4]) for (const colour of [2, 6]) {
+    const { width, height, data } = decodePng(png(13, 9, pixel, { filter, colour })); assert.deepEqual([width, height], [13, 9]);
+    for (const [x, y] of [[0, 0], [12, 0], [5, 4], [12, 8]]) assert.deepEqual([...data.slice((y * 13 + x) * 4, (y * 13 + x) * 4 + 4)], colour === 6 ? pixel(x, y) : [...pixel(x, y).slice(0, 3), 255], `filter ${filter}`);
+  }
+  const good = png(4, 4, pixel); assert.throws(() => decodePng(good.subarray(0, 60))); assert.throws(() => decodePng(Buffer.from("<ServiceException/>".repeat(9)))); assert.throws(() => decodePng(png(4, 4, pixel), { maxPixels: 10 }), /unsupported/);
+  const lied = Buffer.from(good); lied.writeUInt32BE(400, 20); assert.throws(() => decodePng(lied));
+});
+
+test("the service reads the satellites' own files", async () => {
+  const providers = createLightningProviders({ root }), file = readFileSync(new URL("./fixtures/glm/goes18-quiet.nc", import.meta.url));
+  assert.deepEqual(providers.map((provider) => provider.id), ["goes19", "goes18", "meteosat"]);
+  const read = providers[1].readFile(file.buffer.slice(file.byteOffset, file.byteOffset + file.length), "x");
+  assert.equal(C.normalizeGoesFile(read, "GLM-L2-LCFA/2026/360/20/OR_GLM-L2-LCFA_G18_s20263602000000_e20263602000200_c20263602000219.nc", "goes18", 5).length, 2);
+  const picture = await providers[2].decodeImage(new Blob([png(2, 2, () => [255, 0, 0, 255])])); assert.equal(picture.width, 2);
+});
+
+const request = (port, path, { method = "GET", body, headers = {} } = {}) => new Promise((resolve, reject) => {
+  const req = http.request({ host: "127.0.0.1", port, path, method, headers }, (res) => { let data = ""; res.on("data", (chunk) => { data += chunk; }); res.on("end", () => resolve({ status: res.statusCode, data: data && JSON.parse(data) })); });
+  req.on("error", reject); if (body !== undefined) req.write(typeof body === "string" ? body : JSON.stringify(body)); req.end();
+});
+test("both servers answer the watch from their own window only, and the bar gets one summary from whoever watches", async (context) => {
+  const { watcher } = rig(), server = createStormtraceServer({ watcher }); await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); context.after(() => { watcher.stop(); return new Promise((resolve) => server.close(resolve)); });
+  const port = server.address().port, headers = { "Content-Type": "application/json" }, post = (path, body, extra = {}) => request(port, path, { method: "POST", body, headers: { ...headers, ...extra } });
+  assert.equal((await post("/api/watch", { action: "hold", ...settings() }, { Origin: "https://evil.example" })).status, 403); assert.equal((await request(port, "/api/watch", { method: "POST", body: "{}", headers: { "Content-Type": "text/plain" } })).status, 415);
+  assert.equal((await post("/api/watch", { action: "other" })).status, 400); assert.equal((await post("/api/watch", "null")).status, 400); assert.equal((await post("/api/watch", "x".repeat(200_001))).status, 413);
+  assert.deepEqual((await request(port, "/api/watch")).data, { supported: true, mode: "off" });
+  const lines = [{ id: "lightning", title: "No lightning nearby", detail: "None", urgent: false }];
+  assert.equal((await post("/api/bar-status", { alert: null, glance: { lines, until: Date.now() + MINUTE } })).status, 200); assert.equal((await post("/api/watch", { action: "hold", ...settings() })).data.mode, "window");
+  let health = (await request(port, "/api/health")).data; assert.deepEqual(health.glance, lines); assert.deepEqual(health.watch, { supported: true, mode: "window" }); assert.ok(!JSON.stringify(health).includes("-74"), "the place is never shown");
+  await post("/api/watch", { action: "release", ...settings() }); await settle(); health = (await request(port, "/api/health")).data; assert.equal(health.watch.mode, "background"); assert.equal(health.glance[0].id, "lightning");
+  for (const glance of [{ lines: [{ id: "other", title: "x" }], until: Date.now() + 1000 }, { lines, until: 1 }, { lines: "x", until: Date.now() + 1000 }]) assert.equal((await post("/api/bar-status", { alert: null, glance })).status, 400);
+  assert.equal(execFileSync("python3", ["-c", `
+import json,threading,time,urllib.request,urllib.error,server
+http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);threading.Thread(target=http.serve_forever,daemon=True).start()
+base='http://127.0.0.1:'+str(http.server_port);J={'Content-Type':'application/json'}
+def post(path,body,headers=J):
+ try:
+  with urllib.request.urlopen(urllib.request.Request(base+path,data=json.dumps(body).encode(),headers=headers,method='POST')) as r:return r.status,json.loads(r.read())
+ except urllib.error.HTTPError as e:return e.code,None
+assert post('/api/watch',{'action':'hold'},{**J,'Origin':'https://evil.example'})[0]==403
+assert post('/api/watch',{'action':'hold'})==(200,{'supported':False,'mode':'window'})
+lines=[{'id':'lightning','title':'No lightning nearby','detail':'None','urgent':False}];until=int(time.time()*1000)+60000
+assert post('/api/bar-status',{'alert':None,'glance':{'lines':lines,'until':until}})[0]==200
+health=json.loads(urllib.request.urlopen(base+'/api/health').read());assert health['glance']==lines and health['watch']=={'supported':False,'mode':'window'}
+assert post('/api/bar-status',{'alert':None,'glance':{'lines':[{'id':'other','title':'x'}],'until':until}})[0]==400
+assert post('/api/bar-status',{'alert':None})[0]==200 and json.loads(urllib.request.urlopen(base+'/api/health').read())['glance'] is None
+print('ok')`], { cwd: root, encoding: "utf8" }).trim(), "ok");
+});

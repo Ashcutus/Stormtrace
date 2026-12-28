@@ -1,0 +1,50 @@
+(() => {
+  "use strict";
+  const C = globalThis.StormtraceCore ||= {};
+  const MAX_WAIT_MS = 5 * 60000;
+  /**
+   * Keeps the satellites that matter up to date, each at its own pace. `wanted` names them: a satellite nobody is looking
+   * at, and that does not watch the saved location, is not downloaded.
+   */
+  function createLightningFeed({ providers, wanted, onLightning, onStatus = () => {}, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
+    const feeds = providers.map((provider) => ({ provider, timer: null, busy: false, failures: 0, gaps: 0, loaded: false }));
+    let running = false;
+    const active = () => { const ids = wanted(); return feeds.filter((feed) => ids.has(feed.provider.id)); };
+    function report() {
+      if (!running) return;
+      const now = active();
+      onStatus({ watching: now.map((feed) => feed.provider.satellite.name), failed: now.filter((feed) => feed.failures).map((feed) => feed.provider.satellite.name), gaps: now.filter((feed) => feed.gaps && !feed.failures).map((feed) => feed.provider.satellite.name), waiting: now.filter((feed) => !feed.loaded && !feed.failures).map((feed) => feed.provider.satellite.name) });
+    }
+    async function check(feed) {
+      if (!running || feed.busy) return;
+      clearTimer(feed.timer); feed.timer = null;
+      if (!wanted().has(feed.provider.id)) return;
+      feed.busy = true;
+      try {
+        const result = await feed.provider.poll();
+        // Paused while it was on its way: ask for it again when lightning is resumed.
+        if (!running) { feed.provider.restart(); return; }
+        if (feed.failures) globalThis.StormtraceDiagnostics?.count("reconnects");
+        feed.failures = 0; feed.gaps = result.gaps || 0;
+        onLightning({ provider: feed.provider, records: result.records, since: result.since, until: result.sourceDataTimestamp, complete: result.complete, first: !feed.loaded, health: result.health });
+        feed.loaded = true;
+      } catch {
+        globalThis.StormtraceDiagnostics?.count("networkFailures");
+        feed.failures += 1;
+      } finally {
+        feed.busy = false;
+        if (running) {
+          feed.timer = setTimer(() => check(feed), Math.min(MAX_WAIT_MS, feed.provider.interval * 2 ** Math.min(6, feed.failures)));
+          report();
+        }
+      }
+    }
+    function refresh() { if (running) { for (const feed of active()) if (!feed.busy && feed.timer === null) check(feed); report(); } }
+    return {
+      start() { running = true; for (const feed of feeds) { clearTimer(feed.timer); feed.timer = null; feed.failures = 0; } refresh(); },
+      stop() { running = false; for (const feed of feeds) { clearTimer(feed.timer); feed.timer = null; } },
+      refresh,
+    };
+  }
+  Object.assign(C, { createLightningFeed });
+})();

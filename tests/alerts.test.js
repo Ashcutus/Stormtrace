@@ -160,13 +160,13 @@ test('when a source is offline its last records are matched again for the place 
 
 test('a widespread flood is checked to the end, severe warnings first, and says what is still to come', async () => {
   const saved = globalThis.StormtraceFloods.validBatch, asked = [], timers = [];
-  const [realTimeout, realInterval] = [globalThis.setTimeout, globalThis.setInterval];
+  const realTimeout = globalThis.setTimeout;
   const flood = (index, level) => ({ id: `f${index}`, domainPayload: { status: 'ACTIVE', level, classification: 'Flood warning', headline: 'River', areaId: `area${index}`, sourceTimes: {} } });
   // The one that covers home is the 150th in the list.
   const records = Array.from({ length: 160 }, (_, index) => flood(index, index === 159 ? 1 : 2));
   try {
     globalThis.StormtraceFloods.validBatch = (batch) => batch;
-    globalThis.setTimeout = (run, delay) => { timers.push({ run, delay }); return timers.length; }; globalThis.setInterval = (run, delay) => { timers.push({ run, delay, repeats: true }); return timers.length; };
+    globalThis.setTimeout = (run, delay) => { timers.push({ run, delay }); return timers.length; };
     const alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, fetch: async (url) => {
       if (url === '/api/floods') return { ok: true, json: async () => ({ records }) };
       const id = decodeURIComponent(url.split('id=')[1]); asked.push(id);
@@ -180,7 +180,7 @@ test('a widespread flood is checked to the end, severe warnings first, and says 
     await next.run();
     assert.equal(asked.length, 160); assert.equal(new Set(asked).size, 160); assert.equal(alerts.state.status.flood.unchecked, 0);
     assert.deepEqual(alerts.state.matches.map((match) => match.id), ['f149']);
-    await timers.find((timer) => timer.repeats).run(); assert.equal(asked.length, 160, 'outlines are kept');
+    await timers.find((timer) => timer.delay === 600000).run(); assert.equal(asked.length, 160, 'outlines are kept');
     alerts.stop();
-  } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; delete globalThis.document; }
+  } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; delete globalThis.document; }
 });
