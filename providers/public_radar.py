@@ -14,7 +14,7 @@ import urllib.error
 import xml.etree.ElementTree as ET
 from providers.metoffice_radar import RadarError, render, LEVELS, COLOURS
 
-OPERA_BASE = 'https://s3.waw3-1.cloudferro.com/openradar-24h/'
+OPERA_BASE = 'https://s3.r1.cloud.eumetsat.int/openradar-24h/'
 OPERA_KEY = re.compile(r'(\d{4})/(\d{2})/(\d{2})/OPERA/COMP/OPERA@(\d{8}T\d{4})@0@RATE\.h5')
 REGIONS = {
     'conus': [-126, 24, -66, 50], 'alaska': [-180, 48, -129, 72],
