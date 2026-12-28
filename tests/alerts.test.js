@@ -217,6 +217,8 @@ test('severe warnings of other countries match by area, keep the official name, 
   // The same kind of warning somewhere else, or from another country's service, is another warning.
   const record = world('nws-warnings', 'WARNING'), key = (point, source) => A.worldWarningMatches([record], point, now, source)[0].key;
   assert.equal(key({ lat: 50.4, lon: -4.1 }), key({ lat: 50.3, lon: -4.2 })); assert.notEqual(key({ lat: 50.4, lon: -4.1 }), key({ lat: 51.6, lon: -4.1 })); assert.notEqual(key(home, 'meteoalarm-spain'), key(home, 'meteoalarm-france'));
+  const numbered = (tracking, id) => match(world('nws-warnings', 'WARNING', { id }, { tracking }))[0].key;
+  assert.equal(numbered('KOKX.FF.W.0012', 'a'), numbered('KOKX.FF.W.0012', 'b')); assert.notEqual(numbered('KOKX.FF.W.0012', 'a'), numbered('KOKX.FF.W.0013', 'a'));
 });
 
 test('near a border every source is asked, one failure is said, and warnings without an area are counted', async () => {

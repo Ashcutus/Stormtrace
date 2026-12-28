@@ -70,6 +70,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
   }
   const context = vm.createContext({
     Date: TestDate,
+    performance: { now: () => TestDate.now() },
     AbortController,
     location: { search },
     URLSearchParams,

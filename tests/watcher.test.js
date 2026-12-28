@@ -231,7 +231,7 @@ test("both servers answer the watch from their own window only, and the bar gets
   const { watcher } = rig(), server = createStormtraceServer({ watcher }); await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); context.after(() => { watcher.stop(); return new Promise((resolve) => server.close(resolve)); });
   const port = server.address().port, headers = { "Content-Type": "application/json" }, post = (path, body, extra = {}) => request(port, path, { method: "POST", body, headers: { ...headers, ...extra } });
   assert.equal((await post("/api/watch", { action: "hold", ...settings() }, { Origin: "https://evil.example" })).status, 403); assert.equal((await request(port, "/api/watch", { method: "POST", body: "{}", headers: { "Content-Type": "text/plain" } })).status, 415);
-  assert.equal((await post("/api/watch", { action: "other" })).status, 400); assert.equal((await post("/api/watch", "null")).status, 400); assert.equal((await post("/api/watch", "x".repeat(200_001))).status, 413);
+  assert.equal((await post("/api/watch", { action: "other" })).status, 400); assert.equal((await post("/api/watch", "null")).status, 400); assert.equal((await post("/api/watch", "x".repeat(2_000_001))).status, 413);
   assert.deepEqual((await request(port, "/api/watch")).data, { supported: true, mode: "off" });
   const lines = [{ id: "lightning", title: "No lightning nearby", detail: "None", urgent: false }];
   assert.equal((await post("/api/bar-status", { alert: null, glance: { lines, until: Date.now() + MINUTE } })).status, 200); assert.equal((await post("/api/watch", { action: "hold", ...settings() })).data.mode, "window");
@@ -255,6 +255,25 @@ health=json.loads(urllib.request.urlopen(base+'/api/health').read());assert heal
 assert post('/api/bar-status',{'alert':None,'glance':{'lines':[{'id':'other','title':'x'}],'until':until}})[0]==400
 assert post('/api/bar-status',{'alert':None})[0]==200 and json.loads(urllib.request.urlopen(base+'/api/health').read())['glance'] is None
 print('ok')`], { cwd: root, encoding: "utf8" }).trim(), "ok");
+});
+
+test("both servers take a place for rain timing from their own page only, and refuse the same bodies", async (context) => {
+  const asked = [], server = createStormtraceServer({ watcher: rig().watcher, rain: { check: async (place) => { asked.push(place); return { result: null, source: null, reason: "stale" }; } } });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); context.after(() => new Promise((resolve) => server.close(resolve)));
+  const place = { lat: 50.4, lon: -4.1 }, json = { "Content-Type": "application/json" }, cases = [
+    [{ place }, json, 200], [{ place }, { ...json, Origin: "https://evil.example" }, 403], [{ place }, { "Content-Type": "text/plain" }, 415], [null, json, 400], [{}, json, 400], [{ place: null }, json, 400],
+    [{ place: { lat: true, lon: false } }, json, 400], [{ place: { lat: "50", lon: "-4" } }, json, 400], [{ place: { lat: 91, lon: 0 } }, json, 400], [{ place, note: "x".repeat(1000) }, json, 413], [{ place, note: "é".repeat(530) }, json, 413]];
+  for (const [body, headers, status] of cases) assert.equal((await request(server.address().port, "/api/rain", { method: "POST", body: JSON.stringify(body), headers })).status, status, JSON.stringify(body).slice(0, 60));
+  assert.deepEqual(asked, [place]); assert.equal((await request(server.address().port, "/api/rain")).status, 405);
+  assert.equal(execFileSync("python3", ["-c", `
+import json,sys,threading,urllib.request,urllib.error,server
+http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);threading.Thread(target=http.serve_forever,daemon=True).start()
+for body,headers,status in json.loads(sys.argv[1]):
+ try:
+  with urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:%d/api/rain'%http.server_port,data=json.dumps(body,ensure_ascii=False).encode(),headers=headers,method='POST')) as r:got=r.status;assert json.loads(r.read())['reason']=='unsupported'
+ except urllib.error.HTTPError as e:got=e.code
+ assert got==status,(body,got,status)
+print('ok')`, JSON.stringify(cases)], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(), "ok");
 });
 
 const sum = (cells) => cells.reduce((total, cell) => total + (cell.flashes ?? cell[6]), 0);
@@ -321,7 +340,7 @@ test("the window's heartbeat stays single, asks again soon after a lost answer a
   const timers = new Map(), sent = []; let id = 0, fail = false;
   const turns = globalThis.StormtraceWatch.create({ describe: () => ({}), onReply() {}, storage: null, setTimer: (fn, ms) => { timers.set(id += 1, { fn, ms }); return id; }, clearTimer: (key) => timers.delete(key),
     fetch: async (_url, options) => { sent.push(JSON.parse(options.body).action); if (fail) throw new Error("lost"); return { ok: true, json: async () => ({ supported: true }) }; } });
-  await Promise.all([turns.start(), turns.start()]); assert.equal(timers.size, 1); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [60000]);
+  assert.equal(turns.settled, false); await Promise.all([turns.start(), turns.start()]); assert.equal(turns.settled, true); assert.equal(timers.size, 1); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [60000]);
   fail = true; for (const expected of [2000, 2000, 2000, 60000]) { const [[key, { fn }]] = timers; timers.delete(key); await fn(); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [expected]); }
   const [[, { fn: late }]] = timers; fail = false; await turns.release(); await late(); assert.equal(timers.size, 0); assert.equal(sent.at(-1), "release");
 });
@@ -359,9 +378,37 @@ test("a storm on its way and the radar's rain reach the card and, when asked for
 test("a lost first answer is asked for again before the page goes on, and a stopped watch forgets its place", async () => {
   let tries = 0; const replies = [], turns = globalThis.StormtraceWatch.create({ describe: () => ({}), onReply: (reply) => replies.push(reply), storage: null, setTimer: () => 1, clearTimer() {},
     fetch: async () => { tries += 1; if (tries === 1) throw new Error("lost"); return { ok: true, json: async () => ({ supported: true, notified: ["a"] }) }; } });
+  // A service that never answers holds alerts back for a few tries only.
+  const mute = globalThis.StormtraceWatch.create({ describe: () => ({}), onReply() {}, storage: null, setTimer: (fn) => { mute.next = fn; return 1; }, clearTimer() {}, fetch: async () => { throw new Error("lost"); } }), states = [];
+  await mute.start(); states.push(mute.settled); for (let i = 0; i < 2; i += 1) { await mute.next(); states.push(mute.settled); } assert.deepEqual(states, [false, false, true]);
   await turns.start(); assert.equal(tries, 2); assert.deepEqual(replies.map(({ notified }) => notified), [["a"]]);
   const { watcher, providers } = rig(); providers[0].next.push({ records: [flash(start)] }); watcher.release(settings()); await settle(); assert.ok(watcher.announced.alerted.place);
   watcher.release(settings({ keepWatching: false })); assert.equal(watcher.hold({}).alerted, null);
   // A 20 mile circle here is GOES-18's alone, but the card speaks of 100 miles.
   assert.deepEqual([[...C.satellitesNear({ lat: 0, lon: -107.5 }, 20)], [...C.homeSatellites({ lat: 0, lon: -107.5 })].sort()], [["goes18"], ["goes18", "goes19"]]);
+});
+
+test("a storm keeps its way when the window closes", async () => {
+  const { place, start: from, now: at, cells } = JSON.parse(readFileSync(new URL("./fixtures/storm-track/summer-storms-munich.json", import.meta.url))), begin = Date.parse(from), end = Date.parse(at);
+  const lightning = cells.map(([time, latest, lat, lon, flashes], index) => ({ id: `cell:meteosat:${begin + time * 1000}:${index}:0`, satellite: "meteosat", time: begin + time * 1000, latest: begin + latest * 1000, lat: lat / 1000, lon: lon / 1000, flashes }));
+  assert.equal(C.stormOutlook({ cells: lightning, place, radiusMiles: 20, now: end }).result.state, "approaching");
+  const track = C.packCells(C.stormHistory(lightning, place, end)); assert.ok(track.length > 200);
+  assert.deepEqual(C.stormHistory([{ ...lightning[0], lat: 20 }, { ...lightning[0], latest: end - 90 * MINUTE }], place, end), []);
+  const sent = async (value, records) => {
+    const { watcher, providers, setClock } = rig(); setClock(end - start); providers[2].next.push({ records, since: null, complete: true });
+    watcher.release(settings({ place, ...value })); await settle(); return { title: watcher.glance().find(({ id }) => id === "storm")?.title, counted: watcher.keeper.cells.size, watcher };
+  };
+  const recent = lightning.filter(({ time }) => time >= end - 15 * MINUTE);
+  const handed = await sent({ track }, recent); handed.watcher.look(); assert.equal(handed.watcher.storm.line.title, "Storm heading your way"); assert.ok(handed.counted <= recent.length, "what is only there for the way is not counted");
+  const alone = await sent({}, lightning); alone.watcher.look(); assert.equal(alone.watcher.storm.line.title, "Storm heading your way", "Meteosat's first answer goes back far enough by itself"); assert.ok(alone.counted <= recent.length);
+  assert.equal(alone.watcher.hold(settings({ place })).lightning.cells.length, alone.counted);
+});
+
+test("the window that opens waits for alerts on their way to the screen, and hears what is known without a break", async () => {
+  let answer; const { watcher, providers } = rig({ notify: () => new Promise((resolve) => { answer = resolve; }) }); providers[0].next.push({ records: [flash(start)] }); watcher.release(settings()); await settle();
+  let waited = false; const waiting = watcher.settle().then(() => { waited = true; }); await settle(); assert.equal(waited, false); answer(false); await waiting; assert.equal(watcher.pending.size, 0); assert.equal(watcher.hold(settings()).lastAlertAt, 0);
+  const now = start, coverage = new C.LightningCoverage({ goes19: [now - 60 * MINUTE, now - MINUTE], goes18: [now - 50 * MINUTE, now - 40 * MINUTE] }, now).merge({ goes19: [now - 15 * MINUTE, now], goes18: [now - 15 * MINUTE, now], meteosat: [now - 55 * MINUTE, now] }, now);
+  assert.deepEqual(coverage.toJSON(), { goes19: [now - 60 * MINUTE, now], goes18: [now - 15 * MINUTE, now], meteosat: [now - 55 * MINUTE, now] }); assert.deepEqual(coverage.merge(null, now).toJSON().goes19, [now - 60 * MINUTE, now]);
+  // A lost answer does not lose the hour that was watched.
+  const { watcher: other, advance } = rig(); other.release(settings()); await settle(); await advance(50 * MINUTE); other.hold(settings()); assert.equal(other.hold(settings()).coverage.goes19[0], start - 15 * MINUTE);
 });

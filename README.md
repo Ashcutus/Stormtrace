@@ -61,7 +61,7 @@ Turn on **Radar** to see the last three hours of radar for the UK, Europe, the U
 
 - **UK and Europe:** rainfall rate from the Met Office and EUMETNET, every 15 minutes.
 - **United States:** radar reflectivity from NOAA for the contiguous states, Alaska, Hawaii, the Caribbean and Guam, every couple of minutes. Switch to **precipitation type** to tell rain, snow and hail apart.
-- **Canada:** rain and snowfall rates from Environment and Climate Change Canada, every 6 minutes. Its **precipitation type** goes further, picking out mixed rain and snow and freezing rain by intensity. Areas outside radar coverage are hatched, so a clear patch inside coverage really does mean nothing is falling.
+- **Canada:** rain and snowfall rates from Environment and Climate Change Canada, every 6 minutes. Its **precipitation type** goes further, picking out mixed rain and snow and freezing rain by intensity. Areas outside radar coverage are hatched, so a clear patch inside coverage means the radar sees nothing falling.
 
 <table>
   <tr>

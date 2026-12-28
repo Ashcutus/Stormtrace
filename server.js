@@ -97,10 +97,12 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
   if (url.pathname === "/api/watch") {
     if (!["GET", "HEAD", "POST"].includes(request.method)) return json(response, 405, {});
     if (request.method !== "POST") return json(response, 200, watcher.snapshot());
-    const { status, value } = await readOwnJson(request, 200_000);
+    const { status, value } = await readOwnJson(request, 2_000_000);
     if (status) return json(response, status, {});
     if (!["hold", "release"].includes(value?.action)) return json(response, 400, {});
-    return json(response, 200, value.action === "hold" ? watcher.hold(value) : watcher.release(value));
+    if (value.action === "release") return json(response, 200, watcher.release(value));
+    await watcher.settle();
+    return json(response, 200, watcher.hold(value));
   }
   if (url.pathname === "/api/rain") {
     if (request.method !== "POST") return json(response, 405, {});
@@ -289,9 +291,9 @@ const isJson = (request) => String(request.headers["content-type"] || "").split(
 async function readOwnJson(request, limit) {
   if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return { status: 403 };
   if (!isJson(request)) return { status: 415 };
-  let body = "";
-  for await (const chunk of request) { body += chunk; if (body.length > limit) return { status: 413 }; }
-  try { return { value: JSON.parse(body) }; } catch { return { status: 400 }; }
+  const chunks = []; let size = 0;
+  for await (const chunk of request) { size += chunk.length; if (size > limit) return { status: 413 }; chunks.push(chunk); }
+  try { return { value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }; } catch { return { status: 400 }; }
 }
 
 /** What the bar shows: from the open window, or from the background watch while the window is closed. */

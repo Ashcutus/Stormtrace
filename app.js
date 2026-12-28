@@ -208,7 +208,7 @@
   // Looking at every storm takes up to 25 ms, so not with every flash.
   const STORM_LOOK_MS = 20000;
   let stormAt = 0, stormKey = "", rainAskedAt = -Infinity, rainTurn = 0;
-  let hazardAlerts = null, watchTurns = null, watched = null, historyLoaded = false;
+  let hazardAlerts = null, watchTurns = null, watched = null, historyLoaded = false, alertsWaiting = false;
   let barSignature = "", barPublishedAt = 0;
   let zoomSteps = 0, zoomAnimating = false;
 
@@ -255,7 +255,7 @@
       event.preventDefault();
       const saved = () => postNativeAction("saved");
       // When the background watcher goes on alone, it needs the place and what was already announced.
-      saveOpenCells(() => { if (watchTurns) watchTurns.release({ watch: event.detail?.watch === true }).then(saved, saved); else saved(); });
+      saveOpenCells(() => { if (watchTurns) watchTurns.release({ watch: event.detail?.watch === true, track: state.userLocation && core.packCells(core.stormHistory(state.strikeTimeline.slice(timelineIndexAtOrAfter(Date.now() - 80 * 60 * 1000)), state.userLocation, Date.now())) }).then(saved, saved); else saved(); });
     });
 
     if (!window.L) {
@@ -1097,6 +1097,8 @@
 
   function pauseMonitoring() {
     state.monitoringPaused = true;
+    state.storm = null;
+    renderOutlook(); publishBarStatus();
     lightningFeed.stop();
     stopDemo();
     setStatus("paused", "Paused", "Lightning stopped · other views remain available");
@@ -1148,8 +1150,9 @@
     if (announced.alerted) rememberAlerted(announced.alerted);
     try { platform.settingsStorage.setItem(core.HazardAlerts.NOTIFIED_KEY, JSON.stringify(announced.notified)); } catch { /* remembered by the service */ }
     state.lastAlertAt = announced.lastAlertAt; state.lastStormAt = announced.lastStormAt;
-    if (coverage) state.coverage = new core.LightningCoverage(coverage, Date.now());
+    state.coverage.merge(coverage, Date.now());
     shareKeepWatching();
+    if (alertsWaiting) { alertsWaiting = false; hazardAlerts?.check(); }
     if (!lightning) return;
     watched = lightning;
     // Usually the archive is still to be read, and takes this along. Hours that are already joined there are left alone.
@@ -1986,7 +1989,7 @@
     const cutoff = Date.now() - 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
     const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
-    const now = Date.now(), recent = [], lookAhead = stormKey !== (stormKey = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles, state.monitoringPaused].join()) || now - stormAt >= STORM_LOOK_MS;
+    const now = Date.now(), recent = [], lookAhead = stormKey !== (stormKey = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles, state.monitoringPaused].join()) || performance.now() - stormAt >= STORM_LOOK_MS;
     let nearbyCount = 0;
     let closestDistance = Infinity;
     let closest = null;
@@ -2010,7 +2013,7 @@
     els.nearbyCount.textContent = nearbyCount.toLocaleString();
     els.closestStrike.textContent = Number.isFinite(closestDistance) ? formatMiles(closestDistance) : "—";
     if (lookAhead) {
-      stormAt = now;
+      stormAt = performance.now();
       state.storm = isDemo || state.monitoringPaused ? null : core.stormOutlook({ cells: recent, place: state.userLocation, radiusMiles: state.radiusMiles, now });
       checkStormAlert();
     }
@@ -2022,13 +2025,12 @@
   function checkStormAlert() {
     const now = Date.now();
     if (!state.hazardAlerts.storms || !state.notificationsEnabled || !core.stormAlertDue(state.storm, state.lastStormAt, now)) return;
-    state.lastStormAt = now;
-    deliverHazardAlert({ kind: "storm", ...core.stormAlertText(state.storm) });
+    if (deliverHazardAlert({ kind: "storm", ...core.stormAlertText(state.storm) })) state.lastStormAt = now;
   }
 
   /** Asks the local service, which reads the radar. The place goes no further than that. */
   async function askRain(now = false) {
-    if (!state.rainOutlook || !state.userLocation || isDemo) { state.rainAnswer = null; rainTurn += 1; rainAskedAt = -Infinity; return renderOutlook(); }
+    if (!state.rainOutlook || !state.userLocation || isDemo) { state.rainAnswer = null; rainTurn += 1; rainAskedAt = -Infinity; renderOutlook(); return publishBarStatus(); }
     if (!now && performance.now() - rainAskedAt < core.RAIN_CHECK_MS) return renderOutlook();
     // Asked for now means another place or a changed setting, so the last answer is no longer about this.
     if (now) { state.rainAnswer = null; renderOutlook(); }
@@ -2069,6 +2071,8 @@
   }
 
   function deliverHazardAlert(match) {
+    // The service may have announced it already. Until it has said so this is not marked as shown, and comes again.
+    if (watchTurns && !watchTurns.settled) { alertsWaiting = true; return false; }
     if (state.notificationsEnabled && platform.notificationAdapter.permission() === "granted") {
       const notification = platform.notificationAdapter.show({ title: match.title, body: match.body, icon: "/icon.svg", tag: `stormtrace-${match.kind}` });
       notification.onclick = () => { window.focus(); notification.close(); };
@@ -2092,7 +2096,7 @@
         if (status.uncovered) return `${HAZARD_LABELS[kind]}: no source for your location`;
         if (status.error && !status.checkedAt) return `${HAZARD_LABELS[kind]}: check failed, retrying`;
         if (!status.checkedAt && !count) return `${HAZARD_LABELS[kind]}: checking`;
-        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.unplaced ? ` (${status.unplaced} without a usable map area)` : ""}${status.error ? " (last check failed)" : ""}`;
+        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : status.unplaced ? "none found" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.unplaced ? ` (${status.unplaced} without a usable map area)` : ""}${status.error ? " (last check failed)" : ""}`;
       });
       const checked = Math.max(0, ...Object.values(alertState.status).map((s) => s.checkedAt || 0));
       node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}`;

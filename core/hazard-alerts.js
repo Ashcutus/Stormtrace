@@ -48,12 +48,13 @@
   const isMajor = (r, now) => r.domainPayload.major === true && r.validTo > now;
   function worldWarningMatches(records, point, now, source) {
     // Services reissue a warning to update its text. Only another event, level, end or place is news; a place is about 70 miles wide.
+    // Where the source numbers its events (US), two of the same kind next to each other are told apart by that.
     const near = `${Math.round(point.lat)},${Math.round(point.lon)}`;
     return records.filter((r) => isMajor(r, now) && r.geometry && C.pointInPolygon([point.lon, point.lat], r.geometry)).map((r) => {
-      const { badge, event, authority } = r.domainPayload, europe = r.provider === 'meteoalarm-warnings', level = badge[0] + badge.slice(1).toLowerCase();
+      const { badge, event, authority, tracking } = r.domainPayload, europe = r.provider === 'meteoalarm-warnings', level = badge[0] + badge.slice(1).toLowerCase();
       return {
         kind: 'warning', id: r.id, rank: badge === 'RED' || r.displayPriority === 'urgent' ? 0 : 1, until: r.validTo,
-        key: `warning:${source || r.provider}:${event}:${badge}:${r.validTo}:${near}`,
+        key: `warning:${source || r.provider}:${event}:${badge}:${r.validTo}:${near}${typeof tracking === 'string' ? `:${tracking}` : ''}`,
         title: `${r.provider === 'nws-warnings' ? event : `${level} weather warning`} at your location`,
         body: `${europe ? 'EUMETNET – MeteoAlarm' : authority}: ${event} ${period(r, now, localDate)}.${europe ? ` Issued ${localDate(r.observedAt)}.` : ''} Check the official warning for full details.`,
       };

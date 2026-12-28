@@ -58,19 +58,18 @@ export class Watcher {
     this.mode = "off"; this.settings = null; this.leaseUntil = 0; this.timer = null;
     this.announced = { alerted: null, notified: [], lastAlertAt: 0, lastStormAt: 0 }; this.closest = null; this.coverage = new C.LightningCoverage();
     this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.satellites = []; this.hazards = null; this.storm = null; this.rainAnswer = null; this.rainAskedAt = -Infinity;
+    this.track = new Map(); this.pending = new Set();
   }
   snapshot() { return { supported: true, mode: this.mode }; }
 
   /** The window is open and does the watching itself. It gets what was seen while it was closed until it says it has it. */
   hold(value, id = String(this.now())) {
-    const coverage = this.mode === "background" ? this.coverage.toJSON() : null;
-    if (coverage) this.end(id);
+    if (this.mode === "background") this.end(id);
     this.settings = readWatchSettings(value); this.remember(value);
     this.mode = "window"; this.leaseUntil = this.awake() + LEASE_MS;
     this.schedule();
     return {
-      ...this.snapshot(), ...this.announced,
-      ...(coverage ? { coverage } : {}),
+      ...this.snapshot(), ...this.announced, coverage: this.coverage.toJSON(),
       // A window that has it but could not save it says so: it is not sent again, and not forgotten either.
       ...(this.batch && value?.taken !== this.batch.id ? { lightning: { id: this.batch.id, cells: C.packCells(this.batch.cells) } } : {}),
     };
@@ -80,11 +79,12 @@ export class Watcher {
     // A window that was silent for too long and then closes may have moved to another place since.
     if (this.mode === "background") this.end(String(this.now()));
     this.settings = readWatchSettings(value); this.remember(value);
+    this.track = new Map(C.unpackCells(value?.track).map((cell) => [cell.id, cell]));
     this.takeOver();
     return this.snapshot();
   }
   stop() {
-    this.stopAsking(); this.clearTimer(this.timer);
+    this.stopAsking(); this.clearTimer(this.timer); this.track.clear();
     this.keeper = this.batch = this.settings = this.timer = this.closest = this.announced.alerted = null; this.coverage = new C.LightningCoverage(); this.mode = "off";
   }
 
@@ -96,7 +96,7 @@ export class Watcher {
       notified: strings(notified, C.HazardAlerts.MAX_NOTIFIED, 400), lastAlertAt: finite(lastAlertAt, 0, now) ? lastAlertAt : 0, lastStormAt: finite(lastStormAt, 0, now) ? lastStormAt : 0,
     });
     this.closest = readClosest(value?.closest, now);
-    this.coverage = new C.LightningCoverage(value?.coverage, now);
+    this.coverage.merge(value?.coverage, now);
   }
   schedule() { this.clearTimer(this.timer); this.timer = this.setTimer(() => this.tick(), TICK_MS); this.timer?.unref?.(); }
   tick() {
@@ -125,7 +125,7 @@ export class Watcher {
       sources: this.sources, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
       storage: { getItem: () => JSON.stringify(this.announced.notified), setItem: (_key, value) => { this.announced.notified = JSON.parse(value); } },
       // One that is not shown is not remembered either, so the window can still show it.
-      notify: (match) => this.settings.notifications && this.notify(match),
+      notify: (match) => this.settings.notifications && this.show(match),
     });
     // Lightning that was paused in the window stays paused.
     if (this.settings.lightning) this.feed.start();
@@ -134,7 +134,7 @@ export class Watcher {
   /** Is anything on its way? Storms from the lightning that is here already, rain from the radar every ten minutes. */
   look() {
     const { place, radiusMiles, notifications, hazardAlerts, rainOutlook } = this.settings, now = this.now(), keeper = this.keeper;
-    this.storm = this.settings.lightning ? C.stormOutlook({ cells: keeper.recent(now), place, radiusMiles, now }) : null;
+    this.storm = this.settings.lightning ? C.stormOutlook({ cells: this.recentCells(now), place, radiusMiles, now }) : null;
     const before = this.announced.lastStormAt;
     if (notifications && hazardAlerts.storms && C.stormAlertDue(this.storm, before, now)) {
       this.announced.lastStormAt = now;
@@ -145,8 +145,22 @@ export class Watcher {
     // An answer that arrives after this watch has ended can be for another place.
     Promise.resolve(this.rain.check(place)).catch(() => ({ result: null, reason: "unavailable" })).then((answer) => { if (this.keeper === keeper) this.rainAnswer = C.nextRain(this.rainAnswer, answer); });
   }
+  /** What this watch has counted, with the lightning from before it began: that says how the storms move, and is kept apart from the counts. */
+  recentCells(now) {
+    const cells = new Map(C.stormHistory([...this.track.values()], this.settings.place, now).map((cell) => [cell.id, cell]));
+    this.track = new Map(cells);
+    for (const cell of this.keeper.recent(now)) { const before = cells.get(cell.id); if (!before || cell.flashes >= before.flashes) cells.set(cell.id, cell); }
+    return [...cells.values()];
+  }
+  show(message) {
+    const sent = Promise.resolve(this.notify(message)).catch(() => false);
+    this.pending.add(sent); sent.then(() => this.pending.delete(sent));
+    return sent;
+  }
   /** One that could not be shown is taken back, so it is tried again. */
-  tell(message, takeBack) { Promise.resolve(this.notify(message)).then((shown) => { if (shown === false) takeBack(); }); }
+  tell(message, takeBack) { this.show(message).then((shown) => { if (shown === false) takeBack(); }); }
+  /** Waits for alerts that are on their way to the screen, so the window that opens hears whether they were shown. */
+  async settle() { if (this.pending.size) await Promise.race([Promise.all(this.pending), new Promise((done) => this.setTimer(done, 2000))]); }
   stopAsking() {
     this.feed?.stop(); this.hazards?.stop();
     for (const satellite of this.satellites) satellite.cancel?.();
@@ -161,6 +175,8 @@ export class Watcher {
   receive({ provider, records, since, complete }) {
     const { place, radiusMiles, notifications } = this.settings, now = this.now(), satellite = provider.satellite.id;
     this.keeper.add({ records, since, complete }, satellite); this.coverage.heard(satellite, now);
+    // Meteosat's first answer goes back an hour, further than the counts of this watch.
+    if (complete) for (const cell of C.stormHistory(records, place, now)) if (!this.keeper.cells.has(cell.id)) this.track.set(cell.id, cell);
     this.keeper.tidy(now);
     if (!notifications) return;
     const before = this.announced.lastAlertAt, looked = this.announced.alerted;

@@ -6,7 +6,7 @@
   const read = (storage, key) => { try { return storage?.getItem(key) ?? null; } catch { return null; } };
 
   function create({ describe, onReply, fetch: fetcher = (...args) => globalThis.fetch(...args), storage = globalThis.StormtracePlatform?.settingsStorage, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    let timer = null, queue = Promise.resolve(), received = read(storage, BATCH_KEY), taken = null, closing = false, supported = false, turn = 0, misses = 0;
+    let timer = null, queue = Promise.resolve(), received = read(storage, BATCH_KEY), taken = null, closing = false, supported = false, answered = false, turn = 0, misses = 0;
     // One at a time, so a late "still here" can never arrive after the window has let go.
     function send(action, extra) {
       const next = queue.then(async () => {
@@ -23,7 +23,7 @@
       const mine = turn += 1;
       try {
         const reply = await send("hold");
-        supported = reply.supported === true; misses = 0;
+        supported = reply.supported === true; answered = true; misses = 0;
         const lightning = reply.lightning?.id && reply.lightning.id !== received && reply.lightning.id !== taken ? { id: String(reply.lightning.id), cells: C.unpackCells(reply.lightning.cells) } : null;
         if (lightning) taken = lightning.id;
         onReply({ supported, alerted: reply.alerted, notified: reply.notified, lastAlertAt: reply.lastAlertAt, lastStormAt: reply.lastStormAt, coverage: reply.coverage, lightning });
@@ -39,10 +39,12 @@
         if (misses === 1) await hold();
       },
       get supported() { return supported; },
+      /** What the service announced is known, or it stays silent and there is no use in waiting. Alerts that can be tried again wait for this. */
+      get settled() { return answered || misses > 3; },
       /** The lightning in this batch is in the archive, so the service can forget it. */
       received(id) { received = id; try { storage?.setItem(BATCH_KEY, id); } catch { /* it is offered again next time */ } },
       /** The window closes, and the service goes on alone when `watch` says so. */
-      release({ watch = true } = {}) { closing = true; clearTimer(timer); return send("release", watch ? {} : { keepWatching: false }); },
+      release({ watch = true, track } = {}) { closing = true; clearTimer(timer); return send("release", watch ? { track } : { keepWatching: false }); },
     };
   }
 

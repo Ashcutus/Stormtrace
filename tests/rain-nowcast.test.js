@@ -234,4 +234,19 @@ test("the watch says why there is no answer and never throws", async () => {
   assert.deepEqual([ankara.reason, ankara.source, europe.calls.length], ["too-far", "opera-radar", 0], "no picture is read for a place that no radar sees");
   const outage = provider({ extra: { coverage: {} }, fail: () => null }), image = outage.image.bind(outage), hatched = picture(UK, [{ ...PLYMOUTH, half: 30, rgba: [0, 0, 0, 50] }]); outage.image = (id) => id.endsWith("@coverage") ? Promise.resolve(png(hatched)) : image(id);
   assert.equal(await look(outage), "too-far", "a radar that is out does not make a dry day");
+  const blind = provider({ extra: { coverage: {} } }), read = blind.image.bind(blind); let damaged = true, now = AT + 6 * MINUTE; blind.image = (id) => id.endsWith("@coverage") ? damaged ? Promise.resolve(Buffer.from("damaged")) : Promise.resolve(png(hatched)) : read(id);
+  const again = new RainWatch({ providers: { "metoffice-radar": blind }, now: () => now }); assert.equal((await again.check(PLYMOUTH)).reason, "unavailable", "clear pixels say nothing without the source's own range");
+  damaged = false; now += MINUTE; assert.equal((await again.check(PLYMOUTH)).reason, "too-far", "and it is asked for again at the next check");
+  assert.equal(await look(provider({ legend: { unit: "mm/h", levels: [], colours: [] } })), "unavailable");
+});
+
+test("a question about a place that was left is not worked out any further", async () => {
+  const radar = provider(), watch = new RainWatch({ providers: { "metoffice-radar": radar }, now: () => AT + 6 * MINUTE }), places = [PLYMOUTH, { lat: 51.5, lon: -0.1 }, { lat: 53.4, lon: -2.2 }];
+  const answers = await Promise.all(places.map((place) => watch.check(place))); assert.deepEqual(answers.map(({ reason }) => reason === "superseded"), [true, true, false]); assert.ok(radar.calls.length <= 5);
+  assert.notEqual((await watch.check(PLYMOUTH)).reason, "superseded");
+});
+
+test("rain that should be over is no longer called likely now", () => {
+  const result = { state: "raining", peak: "light", chance: 0.5, until: AT + 15 * MINUTE, observedAt: AT, source: "metoffice-radar" };
+  assert.match(C.rainLine(result, { now: AT + 12 * MINUTE }).title, /^Rain likely now/); assert.equal(C.rainLine(result, { now: AT + 30 * MINUTE }), null);
 });

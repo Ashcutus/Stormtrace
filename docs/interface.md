@@ -22,7 +22,7 @@ A left click on the icon opens a card; any other button opens the window, and so
 
 **Keep watching when closed** is off by default, so closing the window stops Stormtrace. Switched on, closing the window ends it and the local service takes over the lightning and hazard checks, desktop alerts, the bar icon and the card. The first time this happens a notification says so. Opening Stormtrace again hands everything back: lightning seen in between joins the map and history, and alerts already given are not repeated. The service needs a saved location. It holds the location and what it has seen in memory only, so lightning gathered while the window was closed is lost if the computer restarts before the window is opened again. **Exit**, `Ctrl+Q` and **Stop watching** always stop everything. The switch appears only in the desktop window, not when the page is opened in a browser.
 
-Without Node.js the local server cannot watch by itself. Closing then hides the window, which carries on as before.
+Without Node.js the local server cannot watch by itself. Closing then hides the window, which carries on as before, and **Rain timing** says that it is not available.
 
 A new install shows a short welcome with Locate me, Pick on map and Explore first. Existing settings mean it never appears.
 

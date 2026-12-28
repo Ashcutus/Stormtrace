@@ -132,7 +132,7 @@ class Handler(SimpleHTTPRequestHandler):
                 size = int(self.headers.get("Content-Length", "0"))
                 if size < 0 or size > 1000: return self.send_json(413, {})
                 place = json.loads(self.rfile.read(size))["place"]
-                if not (-90 <= place["lat"] <= 90 and -180 <= place["lon"] <= 180): raise ValueError
+                if any(type(place[k]) not in (int, float) for k in ("lat", "lon")) or not (-90 <= place["lat"] <= 90 and -180 <= place["lon"] <= 180): raise ValueError
             except (ValueError, TypeError, KeyError): return self.send_json(400, {})
             return self.send_json(200, {"result": None, "source": None, "reason": "unsupported"})
         if urlparse(self.path).path == "/api/watch":
@@ -140,7 +140,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.is_json(): return self.send_json(415, {})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if size < 0 or size > 200_000: return self.send_json(413, {})
+                if size < 0 or size > 2_000_000: return self.send_json(413, {})
                 value = json.loads(self.rfile.read(size))
             except ValueError: return self.send_json(400, {})
             return self.send_json(200, WATCH) if isinstance(value, dict) and value.get("action") in ("hold", "release") else self.send_json(400, {})

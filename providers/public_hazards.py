@@ -426,7 +426,7 @@ def normalize_nws(raw, fetched):
             group['shapes'].extend(polygons(row.get('geometry')))
         except (HazardError, KeyError, TypeError, AttributeError):
             group['missing'] = True
-    read_each(features(areas, 5000), read_area)
+    lost = read_each(features(areas, 5000), read_area)
     records = []
     def read(row):
         p = row['properties']
@@ -440,8 +440,11 @@ def normalize_nws(raw, fetched):
         native = {k: string(p.get(k), True) for k in ('severity', 'certainty', 'urgency')}
         native['significance'] = group['sig']
         issued = instant(p['sent'])
+        # The number the office gives an event stays the same through every update of it (VTEC).
+        parameters = p.get('parameters') or {}
+        tracking = re.match(r'/[A-Z]\.[A-Z]{3}\.([A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4})\.', str((parameters.get('VTEC') or [''])[0]))
         # The office's own page for this type of warning. The alert's address in the feed is data, not a page to read.
-        office = re.fullmatch(r'[A-Z0-9]{3}([A-Z]{3})', str((((p.get('parameters') or {}).get('AWIPSidentifier') or [''])[0])))
+        office = re.fullmatch(r'[A-Z0-9]{3}([A-Z]{3})', str((parameters.get('AWIPSidentifier') or [''])[0]))
         link = 'https://forecast.weather.gov/wwamap/wwatxtget.php?' + urlencode({'cwa': office[1], 'wwa': title.strip().lower()}) if office else SOURCES['nws-warnings']['homepage']
         # Some alerts bring an area of their own that the other feed does not have yet.
         geometry = multi(group['shapes'] or polygons(row.get('geometry')))
@@ -451,14 +454,15 @@ def normalize_nws(raw, fetched):
                     headline=wording(p.get('headline')), body=wording(p.get('description')),
                     instruction=wording(p.get('instruction')), geometry=geometry,
                     geometryNote='Some warning areas are unavailable on the map.' if geometry and group['missing'] else '',
-                    major=bool(suffix and suffix[1].lower() == 'warning' and native['severity'] in ('Extreme', 'Severe')))
+                    major=bool(suffix and suffix[1].lower() == 'warning' and native['severity'] in ('Extreme', 'Severe')),
+                    **({'tracking': tracking[1]} if tracking else {}))
         r['displayPriority'] = {'Extreme':'urgent','Severe':'high','Moderate':'normal','Minor':'low'}.get(native['severity'], 'normal')
         r['provenance'].update(sourceUrl=URLS['nws-warnings'][0], areaSourceUrl=URLS['nws-warnings'][1],
                                sourceTimes={k: p.get(k) for k in ('sent', 'effective', 'onset', 'ends', 'expires')},
                                transformations=['nws-cap-id-area-join'] if group['shapes'] else [])
         records.append(r)
     unreadable = read_each(features(alerts, 2000), read)
-    return unique(records), unreadable
+    return unique(records), unreadable + lost
 
 
 def normalize_eccc(raw, fetched):

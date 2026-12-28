@@ -84,7 +84,7 @@
   function rainScale(source, legend) {
     const wms = /^noaa-(?!ptype)/.test(source) ? { stops: NOAA_DBZ, rate: rateOfDbz } : source === "eccc-rain" ? { stops: ECCC_RATES, rate: (value) => value } : null;
     if (!wms) {
-      if (legend?.unit !== "mm/h" || !Array.isArray(legend.levels) || legend.levels.length !== legend.colours?.length) return null;
+      if (legend?.unit !== "mm/h" || !Array.isArray(legend.levels) || !legend.levels.length || legend.levels.length !== legend.colours?.length) return null;
       // A colour stands for a band of rates; its middle on a scale of doublings speaks for it.
       const bands = new Map(legend.colours.map((colour, i) => [parseInt(colour.slice(1), 16), Math.sqrt(legend.levels[i] * (legend.levels[i + 1] ?? legend.levels[i] * 2))]));
       return { rate: (r, g, b) => bands.get(r << 16 | g << 8 | b) ?? NaN };
@@ -331,7 +331,9 @@
       title = `${state === "stopping" ? `${what} easing` : peak === "heavy" ? `heavy ${what} likely` : `${what} likely`} ${from > 5 ? `in about ${from} to ${to} minutes` : `within about ${to} minutes`}`;
       urgent = state === "starting" && peak === "heavy" && from <= 30;
     } else {
-      const left = minutes(result.until), long = left >= 45 ? "the next hour or so" : `the next ${Math.floor(left / 5) * 5} minutes or so`;
+      const left = minutes(result.until);
+      if (left < -10) return null; // Nothing newer came, and what was said then is over.
+      const long = left >= 45 ? "the next hour or so" : `the next ${Math.floor(left / 5) * 5} minutes or so`;
       if (state === "raining") title = chance < 0.4 && left >= 15 ? `${what} likely for ${long}` : `${what} likely now, may ease within the hour`;
       else if (chance >= 0.1) title = `${what} possible in the next hour or so`;
       else { if (left < 15) return null; title = `dry for ${long}`; }

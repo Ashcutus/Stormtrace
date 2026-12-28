@@ -194,6 +194,14 @@
       if (!back) return;
       if (span && now >= span[1] && now - span[1] <= back) span[1] = now; else this.spans.set(id, [now - back, now]);
     }
+    /** Joins what the window and the service know. Spans that do not touch have a break between them, so only the later counts. */
+    merge(value, now) {
+      for (const [id, span] of new LightningCoverage(value, now).spans) {
+        const own = this.spans.get(id), [first, second] = !own || own[0] > span[0] ? [span, own] : [own, span];
+        this.spans.set(id, !second || second[0] <= first[1] ? [first[0], Math.max(first[1], second?.[1] ?? 0)] : second);
+      }
+      return this;
+    }
     /** Null while one of them has yet to answer, or has not answered for too long. */
     since(ids, now) {
       const spans = [...ids].map((id) => this.spans.get(id));
