@@ -45,7 +45,7 @@ export function createStormtraceServer({ hazardProviders = Object.fromEntries(PU
   // A finished setup clears radar caches so the new decoder is used straight away.
   radarSetup ||= new RadarSetup({ root: ROOT, onDone: () => [radarProvider, ...Object.values(publicRadarProviders)].forEach((provider) => provider.invalidate?.()) });
   watcher ||= new Watcher({
-    providers: createLightningProviders({ root: ROOT }), notify: createNotifier({ root: ROOT }),
+    providers: () => createLightningProviders({ root: ROOT }), notify: createNotifier({ root: ROOT }),
     sources: {
       warnings: (id) => hazardProviders[id].current(),
       floods: async () => (await floodsProvider.current()).records,
@@ -92,6 +92,7 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
     return json(response, 200, { alert: currentBarAlert(barAlert) });
   }
   if (url.pathname === "/api/watch") {
+    if (!["GET", "HEAD", "POST"].includes(request.method)) return json(response, 405, {});
     if (request.method !== "POST") return json(response, 200, watcher.snapshot());
     const { status, value } = await readOwnJson(request, 200_000);
     if (status) return json(response, status, {});
@@ -122,7 +123,7 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
   if (url.pathname === "/api/radar/setup") {
     if (request.method === "POST") {
       if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return json(response, 403, {});
-      if (!String(request.headers["content-type"] || "").startsWith("application/json")) return json(response, 415, {});
+      if (!isJson(request)) return json(response, 415, {});
       return json(response, 202, radarSetup.start());
     }
     return json(response, 200, radarSetup.snapshot());
@@ -272,10 +273,11 @@ async function checkForUpdate(response) {
   }
 }
 
+const isJson = (request) => String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() === "application/json";
 /** The body of a request from this app's own window: a page elsewhere always sends a foreign Origin. */
 async function readOwnJson(request, limit) {
   if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return { status: 403 };
-  if (!String(request.headers["content-type"] || "").startsWith("application/json")) return { status: 415 };
+  if (!isJson(request)) return { status: 415 };
   let body = "";
   for await (const chunk of request) { body += chunk; if (body.length > limit) return { status: 413 }; }
   try { return { value: JSON.parse(body) }; } catch { return { status: 400 }; }

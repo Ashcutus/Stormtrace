@@ -7,8 +7,9 @@
   const gaps = (trouble) => [...trouble.values()].filter(({ tries }) => tries > 1).length;
   const satellite = (id) => C.LIGHTNING_SATELLITES.find((item) => item.id === id);
 
-  async function download(fetcher, url, provider, operation, read) {
-    const response = await fetcher(url, { signal: AbortSignal.timeout(TIMEOUT_MS), credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" });
+  async function download(fetcher, url, provider, operation, read, cancelled) {
+    const timeout = AbortSignal.timeout(TIMEOUT_MS), signal = cancelled && AbortSignal.any ? AbortSignal.any([timeout, cancelled]) : timeout;
+    const response = await fetcher(url, { signal, credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" });
     if (!response.ok) throw C.httpError(response.status, provider, operation, response.headers?.get?.("retry-after"));
     if (Number(response.headers?.get?.("content-length")) > MAX_FILE_BYTES) throw new C.ProviderError("malformed", provider, operation);
     return read(response);
@@ -51,8 +52,10 @@
     constructor({ id, fetch: fetcher = (...args) => globalThis.fetch(...args), readFile = (buffer, name) => new globalThis.hdf5.File(buffer, name), now = Date.now, log } = {}) {
       this.id = id; this.satellite = satellite(id); this.source = goesSource; this.interval = 20000;
       this.fetch = fetcher; this.readFile = readFile; this.now = now; this.runner = new C.ProviderRunner(goesSource, { now, log });
-      this.newest = ""; this.since = null; this.done = new Set(); this.trouble = new Map();
+      this.newest = ""; this.since = null; this.done = new Set(); this.trouble = new Map(); this.cancelled = new AbortController();
     }
+    /** For good: nothing is asked for any more. */
+    cancel() { this.cancelled.abort(); }
     get health() { return this.runner.health; }
     restart() { this.newest = ""; this.since = null; this.done.clear(); this.trouble.clear(); }
     /**
@@ -69,14 +72,14 @@
         const missing = [...this.trouble].filter(([, { over }]) => !over).map(([key]) => goesStart(key));
         const from = again ? start : Math.max(start, Math.min(goesStart(this.newest) - OVERLAP_MS, ...missing));
         const host = GOES_HOSTS[this.id];
-        const listing = await download(this.fetch, `${host}/?list-type=2&max-keys=100&prefix=GLM-L2-LCFA/&start-after=${encodeURIComponent(goesKeyBefore(this.id, from))}`, goesSource.id, "list", (response) => response.text());
+        const listing = await download(this.fetch, `${host}/?list-type=2&max-keys=100&prefix=GLM-L2-LCFA/&start-after=${encodeURIComponent(goesKeyBefore(this.id, from))}`, goesSource.id, "list", (response) => response.text(), this.cancelled.signal);
         if (!listing.includes("<ListBucketResult")) throw new C.ProviderError("malformed", goesSource.id, "list");
         const listed = [...listing.matchAll(/<Key>([^<]+)<\/Key>/g)].map((match) => match[1]).filter((key) => GOES_KEY.test(key)).sort();
         const keys = listed.filter((key) => !this.done.has(key) && !this.trouble.get(key)?.over), records = [];
         let rejectedRecords = 0, problem = null;
         for (let index = 0; index < keys.length; index += 6) {
           const batch = keys.slice(index, index + 6);
-          const files = await Promise.allSettled(batch.map((key) => download(this.fetch, `${host}/${key}`, goesSource.id, "flashes", (response) => response.arrayBuffer())));
+          const files = await Promise.allSettled(batch.map((key) => download(this.fetch, `${host}/${key}`, goesSource.id, "flashes", (response) => response.arrayBuffer(), this.cancelled.signal)));
           for (const [position, result] of files.entries()) {
             const key = batch[position], tries = (this.trouble.get(key)?.tries ?? 0) + 1;
             if (result.status === "rejected") { problem ||= result.reason; this.trouble.set(key, { tries, over: false }); continue; }
@@ -131,8 +134,10 @@
   class MeteosatLightningProvider {
     constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), decodeImage, now = Date.now, log } = {}) {
       this.id = "meteosat"; this.satellite = satellite("meteosat"); this.source = meteosatSource; this.interval = 60000;
-      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.runner = new C.ProviderRunner(meteosatSource, { now, log });
+      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.runner = new C.ProviderRunner(meteosatSource, { now, log }); this.cancelled = new AbortController();
     }
+    /** For good: nothing is asked for any more. */
+    cancel() { this.cancelled.abort(); }
     get health() { return this.runner.health; }
     restart() { this.done.clear(); this.trouble.clear(); }
     picture(frame) {
@@ -141,11 +146,11 @@
         // Errors arrive as XML with a normal status.
         if (!/^image\/png/i.test(response.headers?.get?.("content-type") || "")) throw new C.ProviderError("malformed", meteosatSource.id, "frame");
         return this.decodeImage(await response.blob());
-      });
+      }, this.cancelled.signal);
     }
     async poll() {
       return this.runner.run("flashes", async () => {
-        const listing = await download(this.fetch, `${METEOSAT_URL}&request=GetCapabilities`, meteosatSource.id, "list", (response) => response.text());
+        const listing = await download(this.fetch, `${METEOSAT_URL}&request=GetCapabilities`, meteosatSource.id, "list", (response) => response.text(), this.cancelled.signal);
         const newest = Date.parse(/<Dimension name="time" default="([^"]+)"/.exec(listing)?.[1] ?? "");
         if (!Number.isFinite(newest) || newest % FRAME_MS || newest > this.now() + FRAME_MS) throw new C.ProviderError("malformed", meteosatSource.id, "list");
         // Older pictures have already been joined into the hourly archive.

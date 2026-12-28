@@ -21,11 +21,20 @@ export function readWatchSettings(value) {
     hazardAlerts: C.HazardAlerts.readSettings(v.hazardAlerts),
   };
 }
+/** The closest lightning the window knew of, so the first hour without it is not described as quiet. */
+function readClosest(value, now) {
+  return value && finite(value.miles, 0, 13000) && finite(value.at, now - 60 * MINUTE, now) && C.COMPASS_POINTS.includes(value.direction) ? { miles: value.miles, at: value.at, direction: value.direction } : null;
+}
 
+const readers = new Map();
 /** The satellites, read without a browser: jsfive for the GOES files and our own PNG reader for Meteosat's pictures. */
 export function createLightningProviders({ root, fetch: fetcher, now, log = () => {} } = {}) {
-  const reader = vm.createContext({ console, TextDecoder });
-  vm.runInContext(readFileSync(resolve(root, "vendor/jsfive/hdf5.js"), "utf8"), reader);
+  if (!readers.has(root)) {
+    const context = vm.createContext({ console, TextDecoder });
+    vm.runInContext(readFileSync(resolve(root, "vendor/jsfive/hdf5.js"), "utf8"), context);
+    readers.set(root, context);
+  }
+  const reader = readers.get(root);
   const options = { ...(fetcher ? { fetch: fetcher } : {}), ...(now ? { now } : {}), log };
   const readFile = (buffer, name) => new reader.hdf5.File(buffer, name);
   return [
@@ -38,98 +47,112 @@ export function createLightningProviders({ root, fetch: fetcher, now, log = () =
 /**
  * Watches the saved place while the window is closed. The window holds the watch while it is open and says so every minute;
  * the service takes over when the window lets go, or when it stops answering. Place and settings are kept in memory only.
+ * `providers` makes a new set of satellites for each watch, so nothing that is still under way from the last one can count
+ * for this one. `awake` is a clock that stands still while the computer sleeps and that nobody can set.
  */
 export class Watcher {
-  constructor({ providers, sources, notify, now = Date.now, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    Object.assign(this, { providers, sources, notify, now, setTimer, clearTimer });
-    this.mode = "off"; this.settings = null; this.leaseUntil = 0; this.lastTick = 0; this.timer = null;
-    this.alerted = null; this.notified = []; this.lastAlertAt = 0;
-    this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.hazards = null;
+  constructor({ providers, sources, notify, now = Date.now, awake = () => performance.now(), setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
+    Object.assign(this, { providers, sources, notify, now, awake, setTimer, clearTimer });
+    this.mode = "off"; this.settings = null; this.leaseUntil = 0; this.timer = null;
+    this.announced = { alerted: null, notified: [], lastAlertAt: 0 }; this.closest = null; this.watchedSince = null;
+    this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.satellites = []; this.hazards = null;
   }
   snapshot() { return { supported: true, mode: this.mode }; }
 
   /** The window is open and does the watching itself. It gets what was seen while it was closed until it says it has it. */
   hold(value, id = String(this.now())) {
-    this.settings = readWatchSettings(value);
-    const ended = this.mode === "background";
-    if (ended) this.end(id); else this.remember(value);
-    this.mode = "window"; this.leaseUntil = this.now() + LEASE_MS;
+    const watchedSince = this.mode === "background" ? this.watchedSince : null;
+    if (this.mode === "background") this.end(id);
+    this.settings = readWatchSettings(value); this.remember(value);
+    this.mode = "window"; this.leaseUntil = this.awake() + LEASE_MS;
     this.schedule();
-    if (this.batch && value?.received === this.batch.id) this.batch = null;
     return {
-      ...this.snapshot(),
-      ...(ended || this.batch ? { alerted: this.alerted, notified: this.notified, lastAlertAt: this.lastAlertAt } : {}),
-      ...(this.batch ? { lightning: { id: this.batch.id, cells: C.packCells(this.batch.cells) } } : {}),
+      ...this.snapshot(), ...this.announced,
+      ...(watchedSince ? { watchedSince } : {}),
+      // A window that has it but could not save it says so: it is not sent again, and not forgotten either.
+      ...(this.batch && value?.taken !== this.batch.id ? { lightning: { id: this.batch.id, cells: C.packCells(this.batch.cells) } } : {}),
     };
   }
   /** The window closes. The service goes on alone when that was asked for. */
   release(value) {
-    this.settings = readWatchSettings(value);
-    if (this.batch && value?.received === this.batch.id) this.batch = null;
-    if (this.mode !== "background") { this.remember(value); this.takeOver(); }
+    // A window that was silent for too long and then closes may have moved to another place since.
+    if (this.mode === "background") this.end(String(this.now()));
+    this.settings = readWatchSettings(value); this.remember(value);
+    this.takeOver();
     return this.snapshot();
   }
   stop() {
-    this.feed?.stop(); this.hazards?.stop(); this.clearTimer(this.timer);
-    this.feed = this.hazards = this.keeper = this.batch = this.settings = this.timer = null; this.mode = "off";
+    this.stopAsking(); this.clearTimer(this.timer);
+    this.keeper = this.batch = this.settings = this.timer = this.closest = this.watchedSince = null; this.mode = "off";
   }
 
   remember(value) {
-    if (value?.alerted && typeof value.alerted.place === "string") this.alerted = { place: value.alerted.place.slice(0, 100), files: strings(value.alerted.files, 150, 60) };
-    if (Array.isArray(value?.notified)) this.notified = strings(value.notified, C.HazardAlerts.MAX_NOTIFIED, 400);
-    if (finite(value?.lastAlertAt, 0, this.now())) this.lastAlertAt = value.lastAlertAt;
+    if (this.batch && value?.received === this.batch.id) this.batch = null;
+    const { alerted, notified, lastAlertAt } = value ?? {}, now = this.now();
+    this.announced = C.mergeAnnounced(this.announced, {
+      alerted: typeof alerted?.place === "string" ? { place: alerted.place.slice(0, 100), files: strings(alerted.files, 150, 60) } : null,
+      notified: strings(notified, C.HazardAlerts.MAX_NOTIFIED, 400), lastAlertAt: finite(lastAlertAt, 0, now) ? lastAlertAt : 0,
+    });
+    this.closest = readClosest(value?.closest, now);
+    this.watchedSince = finite(value?.watchedSince, 0, now) ? value.watchedSince : null;
   }
-  schedule() { this.clearTimer(this.timer); this.lastTick = this.now(); this.timer = this.setTimer(() => this.tick(), TICK_MS); this.timer?.unref?.(); }
+  schedule() { this.clearTimer(this.timer); this.timer = this.setTimer(() => this.tick(), TICK_MS); this.timer?.unref?.(); }
   tick() {
-    // After the computer slept the window needs a moment to answer again.
-    if (this.now() - this.lastTick > 3 * TICK_MS) this.leaseUntil = this.now() + LEASE_MS;
-    if (this.mode === "window" && this.now() > this.leaseUntil) this.takeOver();
-    if (this.mode === "background") this.keeper.tidy(this.now());
+    if (this.mode === "window" && this.awake() > this.leaseUntil) this.takeOver();
+    // A warning can end between two checks.
+    if (this.mode === "background") { this.keeper.tidy(this.now()); this.hazards.refresh(); }
     if (this.mode === "off") this.timer = null; else this.schedule();
   }
 
   takeOver() {
-    const { place, keepWatching } = this.settings;
+    const { place, radiusMiles, keepWatching } = this.settings, now = this.now();
     if (!place || !keepWatching) { const batch = this.batch; this.stop(); this.batch = batch; return; }
-    this.mode = "background"; this.status = { state: this.settings.lightning ? "starting" : "paused" };
+    this.mode = "background"; this.status = { state: this.settings.lightning ? "starting" : "paused", gaps: false };
+    this.watchedSince ??= C.lightningLookBack(place, radiusMiles, now);
     // The window may have missed the end of its last minutes, so those are read again and it keeps the fuller count.
     const slot = (time) => Math.floor(time / C.LIGHTNING_SLOT_MS) * C.LIGHTNING_SLOT_MS;
-    this.keeper = new C.LightningKeeper({ from: slot(this.now() - OVERLAP_MS), shared: slot(this.now()), cells: this.batch?.cells });
+    this.keeper = new C.LightningKeeper({ from: slot(now - OVERLAP_MS), shared: slot(now), cells: this.batch?.cells });
     this.batch = null;
-    for (const provider of this.providers) provider.restart();
+    this.satellites = this.providers();
     this.feed = C.createLightningFeed({
-      providers: this.providers, setTimer: this.setTimer, clearTimer: this.clearTimer,
-      wanted: () => C.satellitesNear(place, this.settings.radiusMiles),
+      providers: this.satellites, setTimer: this.setTimer, clearTimer: this.clearTimer,
+      wanted: () => C.satellitesNear(place, radiusMiles),
       onLightning: (news) => this.receive(news),
-      onStatus: ({ watching, failed, waiting }) => { this.status = { state: watching.length && failed.length === watching.length ? "offline" : waiting.length === watching.length ? "starting" : "watching" }; },
+      onStatus: ({ watching, failed, waiting, gaps }) => { this.status = { state: watching.length && failed.length === watching.length ? "offline" : waiting.length === watching.length ? "starting" : "watching", gaps: gaps.length + failed.length > 0 }; },
     });
     this.hazards = C.HazardAlerts.create({
       sources: this.sources, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
-      storage: { getItem: () => JSON.stringify(this.notified), setItem: (_key, value) => { this.notified = JSON.parse(value); } },
+      storage: { getItem: () => JSON.stringify(this.announced.notified), setItem: (_key, value) => { this.announced.notified = JSON.parse(value); } },
       // One that is not shown is not remembered either, so the window can still show it.
-      notify: (match) => { if (!this.settings.notifications) return false; this.notify(match); return true; },
+      notify: (match) => this.settings.notifications && this.notify(match),
     });
     // Lightning that was paused in the window stays paused.
     if (this.settings.lightning) this.feed.start();
     this.hazards.start(); this.schedule();
   }
+  stopAsking() {
+    this.feed?.stop(); this.hazards?.stop();
+    for (const satellite of this.satellites) satellite.cancel?.();
+    this.feed = this.hazards = null; this.satellites = [];
+  }
   end(id) {
-    this.feed.stop(); this.hazards.stop(); this.keeper.tidy(this.now());
+    this.stopAsking(); this.keeper.tidy(this.now());
     this.batch = this.keeper.cells.size ? { id: `${id}-${this.batches += 1}`, cells: [...this.keeper.cells.values()] } : null;
-    this.feed = this.hazards = this.keeper = null;
+    this.keeper = null;
   }
 
   receive({ provider, records, since, complete }) {
-    if (this.mode !== "background") return;
     const { place, radiusMiles, notifications } = this.settings, now = this.now(), satellite = provider.satellite.id;
     this.keeper.add({ records, since, complete }, satellite);
     this.keeper.tidy(now);
     if (!notifications) return;
-    const { nearest, miles, alerted } = C.nearestNewLightning({ satellite, records, place, radiusMiles, alerted: this.alerted, now });
-    this.alerted = alerted;
-    if (!nearest || !C.lightningAlertDue(nearest, this.lastAlertAt, now)) return;
-    this.lastAlertAt = now;
-    this.notify({ kind: "lightning", ...C.lightningAlertText(nearest, miles, { place, now }) });
+    const before = this.announced.lastAlertAt;
+    const { nearest, miles, alerted } = C.nearestNewLightning({ satellite, records, place, radiusMiles, alerted: this.announced.alerted, now });
+    this.announced.alerted = alerted;
+    if (!nearest || !C.lightningAlertDue(nearest, before, now)) return;
+    this.announced.lastAlertAt = now;
+    // One that could not be shown starts no pause: the next lightning is announced at once.
+    Promise.resolve(this.notify({ kind: "lightning", ...C.lightningAlertText(nearest, miles, { place, now }) })).then((shown) => { if (shown === false && this.announced.lastAlertAt === now) this.announced.lastAlertAt = before; });
   }
 
   /** What the bar icon warns of, as the window would say it. Null also means "nothing yet" while the first files arrive. */
@@ -143,10 +166,10 @@ export class Watcher {
   get starting() { return this.mode === "background" && this.status.state === "starting"; }
   glance() {
     if (this.mode !== "background") return null;
-    const { place, radiusMiles } = this.settings, now = this.now();
+    const { place, radiusMiles } = this.settings, now = this.now(), seen = C.lightningNear(this.keeper.recent(now), place, radiusMiles, now).closest, known = readClosest(this.closest, now);
     return C.glanceLines({
       place, radiusMiles, now, hazards: this.hazards.state.matches, hazardStatus: this.hazards.state.status,
-      lightning: { covered: C.satellitesNear(place, radiusMiles).size > 0, state: this.status.state, closest: C.lightningNear(this.keeper.recent(now), place, radiusMiles, now).closest },
+      lightning: { covered: C.satellitesNear(place, radiusMiles).size > 0, ...this.status, since: this.watchedSince, closest: known && !(seen?.miles <= known.miles) ? known : seen },
     });
   }
 }

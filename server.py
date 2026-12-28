@@ -105,16 +105,18 @@ class Handler(SimpleHTTPRequestHandler):
         try: return HOST not in LOOPBACK or urlparse("http://" + self.headers.get("Host", HOST)).hostname in LOOPBACK
         except ValueError: return False
 
+    def is_json(self): return self.headers.get("Content-Type", "").split(";")[0].strip().lower() == "application/json"
+
     def do_POST(self):
         global DIAGNOSTICS_SAMPLE, BAR_ALERT, BAR_GLANCE
         if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         if self.path == "/api/radar/setup":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
-            if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
+            if not self.is_json(): return self.send_json(415, {})
             return self.send_json(202, RADAR_SETUP.start())
         if self.path == "/api/bar-status":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
-            if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
+            if not self.is_json(): return self.send_json(415, {})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if size < 0 or size > 8192: return self.send_json(413, {})
@@ -123,10 +125,15 @@ class Handler(SimpleHTTPRequestHandler):
                 BAR_ALERT, BAR_GLANCE = alert, glance
                 return self.send_json(200, {"alert": current_bar_alert(now)})
             except (ValueError, TypeError, AttributeError): return self.send_json(400, {})
-        if self.path == "/api/watch":
+        if urlparse(self.path).path == "/api/watch":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
-            if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
-            return self.send_json(200, WATCH)
+            if not self.is_json(): return self.send_json(415, {})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if size < 0 or size > 200_000: return self.send_json(413, {})
+                value = json.loads(self.rfile.read(size))
+            except ValueError: return self.send_json(400, {})
+            return self.send_json(200, WATCH) if isinstance(value, dict) and value.get("action") in ("hold", "release") else self.send_json(400, {})
         if self.path != "/api/diagnostics": return self.send_json(404, {})
         if not DIAGNOSTICS_ENABLED or self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
         try:

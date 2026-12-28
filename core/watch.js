@@ -89,19 +89,22 @@
    * cells once they are old, exactly as they do in the window.
    */
   class LightningKeeper {
-    constructor({ from = 0, shared = from, cells = [] } = {}) { this.from = from; this.shared = shared; this.cells = new Map(cells.map((cell) => [cell.id, cell])); }
+    constructor({ from = 0, shared = from, cells = [] } = {}) { this.from = from; this.shared = shared; this.cells = new Map(cells.map((cell) => [cell.id, cell])); this.counted = new Map(); }
     add({ records, since = null, complete = false }, satellite) {
-      // Whole files are read again from `since` on, so those slots are counted afresh.
-      if (since !== null) for (const [id, cell] of this.cells) if (cell.satellite === satellite && C.isRecentCell(cell) && slotOf(cell) >= since) this.cells.delete(id);
+      // Files are read again from `since` on. That count starts from nothing next to the one already held, and the fuller of
+      // the two has seen everything the other has: a file that is missing this time takes nothing away.
+      if (since !== null) for (const [id, cell] of this.counted) if (cell.satellite === satellite) this.counted.delete(id);
       for (const { id, satellite: from, time, latest, lat, lon, flashes } of complete ? records : C.groupFlashes(records)) {
         const cell = { id, satellite: from, time, latest, lat, lon, flashes };
         if (slotOf(cell) < this.from) continue;
-        const known = this.cells.get(id);
-        if (!known) this.cells.set(id, cell); else if (!complete) this.cells.set(id, joinParts(known, cell));
+        const before = this.counted.get(id), counted = before && !complete ? joinParts(before, cell) : cell, known = this.cells.get(id);
+        this.counted.set(id, counted);
+        if (!known || counted.flashes >= known.flashes) this.cells.set(id, counted);
       }
     }
     tidy(now) {
       const older = [];
+      for (const [id, cell] of this.counted) if (cell.latest < now - DETAIL_MS) this.counted.delete(id);
       for (const cell of this.cells.values()) {
         if (cell.latest < now - KEEP_MS) this.cells.delete(cell.id);
         else if (C.isRecentCell(cell) && cell.time < now - DETAIL_MS && slotOf(cell) > this.shared) older.push(cell);
@@ -151,7 +154,11 @@
     else if (lightning.state === "offline") lines.push({ id: "lightning", title: "Lightning is unavailable", detail: "The satellites could not be reached. Stormtrace keeps trying.", urgent: false });
     else if (lightning.state === "starting") lines.push({ id: "lightning", title: "Checking for lightning", detail: "Loading the last few minutes.", urgent: false });
     else if (closest && closest.miles <= CLOSEST_LIMIT_MILES) lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${minutesAgo(closest.at, now)}`, urgent: closest.miles <= radiusMiles });
-    else lines.push({ id: "lightning", title: "No lightning nearby", detail: `None within ${CLOSEST_LIMIT_MILES} miles in the past hour`, urgent: false });
+    else {
+      // Only the time that was really watched.
+      const minutes = Math.max(1, Math.round((now - (lightning.since ?? 0)) / 60000));
+      lines.push({ id: "lightning", title: "No lightning nearby", detail: `None seen within ${CLOSEST_LIMIT_MILES} miles in the past ${minutes >= 60 ? "hour" : minutes === 1 ? "minute" : `${minutes} minutes`}${lightning.gaps ? ". Some satellite data is missing" : ""}`, urgent: false });
+    }
     if (rain) lines.push({ id: "rain", ...rain });
     const kinds = Object.keys(HAZARD_NAMES).filter((kind) => hazardStatus[kind]);
     const quiet = kinds.filter((kind) => !hazards.some((match) => match.kind === kind));
@@ -167,5 +174,15 @@
     return lines;
   }
 
-  Object.assign(C, { milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
+  /** From when lightning near a place is known once its satellites have been asked for the first time. */
+  const lightningLookBack = (place, radiusMiles, now) => now - ([...satellitesNear(place, radiusMiles)].every((id) => id === "meteosat") ? 55 : 15) * MINUTE;
+  /** What two watchers announced, together. Forgetting nothing means that nothing is said twice. */
+  function mergeAnnounced(a, b) {
+    const same = a.alerted && b.alerted && a.alerted.place === b.alerted.place, join = (x, y, limit) => [...new Set([...(x || []), ...(y || [])])].slice(-limit);
+    return {
+      alerted: same ? { place: b.alerted.place, files: join(a.alerted.files, b.alerted.files, 150) } : b.alerted || a.alerted || null,
+      notified: join(a.notified, b.notified, C.HazardAlerts.MAX_NOTIFIED), lastAlertAt: Math.max(a.lastAlertAt || 0, b.lastAlertAt || 0),
+    };
+  }
+  Object.assign(C, { lightningLookBack, mergeAnnounced, COMPASS_POINTS: POINTS, milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
 })();

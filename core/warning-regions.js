@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const C = globalThis.StormtraceCore ||= {};
-  // Broad routing boxes may overlap. Only a warning polygon can establish local coverage.
+  // The boxes are what the warning map shows. Country outlines say which sources to ask about a place.
   // BEGIN WARNING REGIONS JSON
   const regions = [
     {"id": "metoffice-warnings-esri", "group": "uk", "name": "United Kingdom", "bounds": [[-6.15, 49.5, 2.5, 55], [-6.6, 49.8, -6.1, 50.1], [-9, 55, 0, 61.5], [-8.5, 53.95, -5.3, 55.6]]},
@@ -17,7 +17,7 @@
     {"id": "meteoalarm-denmark", "group": "europe", "name": "Denmark", "bounds": [[7.5, 54.4, 15.5, 58]]},
     {"id": "meteoalarm-estonia", "group": "europe", "name": "Estonia", "bounds": [[21, 57.3, 28.5, 60]]},
     {"id": "meteoalarm-finland", "group": "europe", "name": "Finland", "bounds": [[19, 59, 32, 70.6]]},
-    {"id": "meteoalarm-france", "group": "europe", "name": "France", "bounds": [[-6, 41, 8.6, 51.3]]},
+    {"id": "meteoalarm-france", "group": "europe", "name": "France", "bounds": [[-6, 41, 9.6, 51.3]]},
     {"id": "meteoalarm-germany", "group": "europe", "name": "Germany", "bounds": [[5.7, 47.1, 15.3, 55.4]]},
     {"id": "meteoalarm-greece", "group": "europe", "name": "Greece", "bounds": [[19, 34.4, 30, 42]]},
     {"id": "meteoalarm-hungary", "group": "europe", "name": "Hungary", "bounds": [[15.8, 45.5, 23.1, 48.8]]},
@@ -48,11 +48,45 @@
   // END WARNING REGIONS JSON
   const WARNING_REGIONS = Object.freeze(regions.map(({ bounds, ...region }) =>
     Object.freeze({ ...region, bounds: Object.freeze(bounds.map(Object.freeze)) })));
-  function warningSourcesFor(lat, lon) {
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return [];
-    return WARNING_REGIONS.filter(({ bounds }) => bounds.some(([w, s, e, n]) =>
-      lat >= s && lat <= n && (lon >= w && lon <= e || Math.abs(lon) === 180 && (w === -180 || e === 180))
-    )).map(({ id }) => id);
+  // The outlines are simplified, and weather does not stop at a border or a beach.
+  const REACH_KM = 20, KM_PER_DEGREE = 111.2;
+  let decoded = null, nearest = {};
+  function outlines() {
+    return decoded ||= Object.entries(C.WARNING_OUTLINES).map(([id, texts]) => ({ id, rings: texts.map((text) => {
+      const points = []; let at = 0, x = 0, y = 0;
+      const step = () => { let value = 0, shift = 0, part; do { part = text.charCodeAt(at++) - 63; value |= (part & 31) << shift; shift += 5; } while (part >= 32); return value & 1 ? ~(value >> 1) : value >> 1; };
+      while (at < text.length) { x += step(); y += step(); points.push([x / 100, y / 100]); }
+      return points;
+    }) }));
   }
-  Object.assign(C, { WARNING_REGIONS, warningSourcesFor });
+  /** Kilometres to a country, 0 inside it. Flat-earth arithmetic is exact enough at this distance. */
+  function distanceTo(rings, lat, lon) {
+    const scale = Math.cos(lat * Math.PI / 180), reach = REACH_KM / KM_PER_DEGREE;
+    let inside = false, best = Infinity;
+    for (const ring of rings) for (let i = 1; i < ring.length; i++) {
+      let ax = ring[i - 1][0] - lon, bx = ring[i][0] - lon;
+      const ay = ring[i - 1][1] - lat, by = ring[i][1] - lat;
+      if (ay > 0 !== by > 0 && 0 < ax + (bx - ax) * ay / (ay - by)) inside = !inside;
+      if (Math.min(ay, by) > reach || Math.max(ay, by) < -reach) continue;
+      // Both sides of the date line are next to each other. No outline crosses it.
+      const wrap = bx > 180 ? -360 : bx < -180 ? 360 : 0;
+      ax += wrap; bx += wrap;
+      const dx = (bx - ax) * scale, dy = by - ay, t = Math.max(0, Math.min(1, -(ax * scale * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax * scale + t * dx, ay + t * dy) * KM_PER_DEGREE);
+    }
+    return inside ? 0 : best;
+  }
+  const FLOOD_REACH_KM = 5;
+  /** The countries near a place with their distance in kilometres, its own first. */
+  function near(lat, lon) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return [];
+    const key = `${lat},${lon}`;
+    if (nearest.key !== key) nearest = { key, found: outlines().map(({ id, rings }) => ({ id, km: distanceTo(rings, lat, lon) })).filter(({ km }) => km <= REACH_KM).sort((a, b) => a.km - b.km) };
+    return nearest.found;
+  }
+  /** The official sources for a place: its own country first, then any within reach. */
+  const warningSourcesFor = (lat, lon) => near(lat, lon).filter(({ id }) => id !== "england").map(({ id }) => id);
+  /** The flood warnings are England's alone. */
+  const floodsCover = (lat, lon) => near(lat, lon).some(({ id, km }) => id === "england" && km <= FLOOD_REACH_KM);
+  Object.assign(C, { WARNING_REGIONS, warningSourcesFor, floodsCover });
 })();

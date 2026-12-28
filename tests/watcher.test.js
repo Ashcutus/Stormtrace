@@ -18,18 +18,20 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
 /** A watcher on a clock of its own, with satellites that answer what the test puts in `next`. */
-function rig({ hazards = {} } = {}) {
-  let now = start, timerId = 0; const timers = new Map(), shown = [];
+function rig({ hazards = {}, notify = () => true } = {}) {
+  let now = start, slept = 0, timerId = 0; const timers = new Map(), shown = [];
   const setTimer = (callback, delay) => { timers.set(timerId += 1, { callback, at: now + delay }); return timerId; }, clearTimer = (id) => timers.delete(id);
   const provider = (id) => ({ id, satellite: C.LIGHTNING_SATELLITES.find((item) => item.id === id), interval: 20000, next: [], polls: 0, restarts: 0, restart() { this.restarts += 1; }, async poll() { this.polls += 1; if (this.fail) throw new Error("offline"); return { since: null, complete: false, ...(this.next.shift() || { records: [] }), health: {} }; } });
-  const providers = [provider("goes19"), provider("goes18"), provider("meteosat")];
+  const providers = [provider("goes19"), provider("goes18"), provider("meteosat")]; let sets = 0;
   const sources = { warnings: async (id) => ({ records: hazards[id] || (id === "metoffice-warnings-esri" && hazards.warnings) || [] }), floods: async () => [], floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return hazards.quakes || []; } };
-  const watcher = new Watcher({ providers, sources, notify: (message) => { shown.push(message); }, now: () => now, setTimer, clearTimer });
+  const watcher = new Watcher({ providers: () => { sets += 1; return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
+  // The time of day moves, by sleep or by hand; timers and the clock that nobody can set do not.
+  function setClock(ms) { now += ms; slept += ms; for (const timer of timers.values()) timer.at += ms; }
   return {
-    watcher, providers, shown, timers, now: () => now,
-    async advance(ms, { asleep = false } = {}) {
+    watcher, providers, shown, timers, now: () => now, sets: () => sets, setClock,
+    advance: async function advance(ms, { asleep = false } = {}) {
+      if (asleep) { setClock(ms); return settle(); }
       const target = now + ms;
-      if (asleep) now = target;
       for (;;) {
         const due = [...timers].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
         if (!due) break;
@@ -197,7 +199,7 @@ function png(width, height, pixel, { filter = 0, colour = 6 } = {}) {
     const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
     rows[y * (stride + 1) + 1 + x] = plain[at] - [0, a, b, (a + b) >> 1, paeth][filter];
   } }
-  const chunk = (kind, body) => { const head = Buffer.alloc(8); head.writeUInt32BE(body.length); head.write(kind, 4, "latin1"); return Buffer.concat([head, body, Buffer.alloc(4)]); };
+  const chunk = (kind, body) => { const head = Buffer.alloc(8); head.writeUInt32BE(body.length); head.write(kind, 4, "latin1"); const check = Buffer.alloc(4); let crc = -1; for (const byte of Buffer.concat([head.subarray(4), body])) { crc ^= byte; for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1; } check.writeUInt32BE((crc ^ -1) >>> 0); return Buffer.concat([head, body, check]); };
   const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = colour;
   return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
@@ -209,6 +211,8 @@ test("pictures are read without a browser, whatever their filters, and broken on
   }
   const good = png(4, 4, pixel); assert.throws(() => decodePng(good.subarray(0, 60))); assert.throws(() => decodePng(Buffer.from("<ServiceException/>".repeat(9)))); assert.throws(() => decodePng(png(4, 4, pixel), { maxPixels: 10 }), /unsupported/);
   const lied = Buffer.from(good); lied.writeUInt32BE(400, 20); assert.throws(() => decodePng(lied));
+  // Damage anywhere, a missing end and a missing checksum: all three would otherwise pass for a whole picture.
+  const bent = Buffer.from(good); bent[bent.length - 14] ^= 1; for (const file of [bent, good.subarray(0, -12), good.subarray(0, -16)]) assert.throws(() => decodePng(file), /PNG/);
 });
 
 test("the service reads the satellites' own files", async () => {
@@ -244,10 +248,62 @@ def post(path,body,headers=J):
  except urllib.error.HTTPError as e:return e.code,None
 assert post('/api/watch',{'action':'hold'},{**J,'Origin':'https://evil.example'})[0]==403
 assert post('/api/watch',{'action':'hold'})==(200,{'supported':False,'mode':'window'})
+assert post('/api/watch',{'action':'other'})[0]==400 and post('/api/watch',{'action':'hold'},{'Content-Type':'application/json-example'})[0]==415
 lines=[{'id':'lightning','title':'No lightning nearby','detail':'None','urgent':False}];until=int(time.time()*1000)+60000
 assert post('/api/bar-status',{'alert':None,'glance':{'lines':lines,'until':until}})[0]==200
 health=json.loads(urllib.request.urlopen(base+'/api/health').read());assert health['glance']==lines and health['watch']=={'supported':False,'mode':'window'}
 assert post('/api/bar-status',{'alert':None,'glance':{'lines':[{'id':'other','title':'x'}],'until':until}})[0]==400
 assert post('/api/bar-status',{'alert':None})[0]==200 and json.loads(urllib.request.urlopen(base+'/api/health').read())['glance'] is None
 print('ok')`], { cwd: root, encoding: "utf8" }).trim(), "ok");
+});
+
+const sum = (cells) => cells.reduce((total, cell) => total + (cell.flashes ?? cell[6]), 0);
+test("closing and opening in quick succession neither doubles nor loses lightning", async () => {
+  const { watcher, providers, advance, sets } = rig(), slow = []; const poll = providers[0].poll;
+  providers[0].next.push({ records: [flash(start - MINUTE)], since: start - 17 * MINUTE });
+  watcher.release(settings()); await settle();
+  // The next answer is still on its way when the window opens and closes again.
+  providers[0].poll = () => new Promise((resolve) => slow.push(resolve)); await advance(20000); watcher.hold(settings());
+  providers[0].poll = poll; providers[0].next.push({ records: [flash(start - MINUTE)], since: start - 17 * MINUTE }); watcher.release(settings()); await settle(); assert.equal(sets(), 2, "each watch has readers of its own");
+  slow[0]({ records: [flash(start + 1000)], since: null, complete: false, health: {} }); await settle();
+  const once = watcher.hold(settings()).lightning; assert.equal(sum(once.cells), 1);
+  // Reading again with a file missing takes nothing away, and what comes after is added to the right count.
+  const keeper = new C.LightningKeeper({ from: 0 }), at = Date.UTC(2026, 11, 28, 12);
+  keeper.add({ records: [1, 2, 3, 4].map((n) => flash(at + n)), since: at }, "goes19"); keeper.add({ records: [flash(at + 4)], since: at }, "goes19"); assert.equal(sum([...keeper.cells.values()]), 4);
+  keeper.add({ records: [1, 2, 3].map((n) => flash(at + n)) }, "goes19"); assert.equal(sum([...keeper.cells.values()]), 4); keeper.add({ records: [flash(at + 5)] }, "goes19"); assert.equal(sum([...keeper.cells.values()]), 5);
+});
+
+test("a stopped reader asks for nothing more", async () => {
+  const [goes] = createLightningProviders({ root, now: () => start, fetch: async (url, { signal }) => {
+    asked += 1; signal.throwIfAborted();
+    if (url.includes("list-type")) return { ok: true, headers: new Headers(), text: async () => `<ListBucketResult>${Array.from({ length: 30 }, (_, i) => `<Key>GLM-L2-LCFA/2026/362/12/OR_GLM-L2-LCFA_G19_s2026362120${Math.floor(i / 6)}${String(i % 6)}00_e20263621200200_c20263621200219.nc</Key>`).join("")}</ListBucketResult>` };
+    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  } }); let asked = 0;
+  const poll = goes.poll().catch(() => "stopped"); await settle(); const before = asked; assert.ok(before > 1); goes.cancel(); assert.equal(await poll, "stopped"); assert.equal(asked, before);
+});
+
+test("what was announced is never forgotten by a lost answer, and what could not be shown is tried again", async () => {
+  const warning = { id: "w", observedAt: start, validFrom: start, validTo: start + 12 * MINUTE, geometry: { type: "Polygon", coordinates: [[[-5, 50], [-3, 50], [-3, 51], [-5, 51], [-5, 50]]] }, domainPayload: { badge: "RED", title: "WIND" } };
+  const place = { lat: 50.4, lon: -4.1 }, on = settings({ place, hazardAlerts: { warnings: true } });
+  const { watcher, shown } = rig({ hazards: { warnings: [warning] } }); watcher.release(on); await settle(); assert.equal(shown.length, 1);
+  watcher.hold(on); assert.equal(watcher.hold({ ...on, notified: [] }).notified.length, 1, "the first answer may never have arrived");
+  let broken = true; const failing = rig({ hazards: { warnings: [warning] }, notify: () => !broken }); failing.watcher.release(on); await settle();
+  assert.equal(failing.shown.length, 1); assert.deepEqual(failing.watcher.announced.notified, []); broken = false; await failing.advance(5 * MINUTE); assert.equal(failing.shown.length, 2); assert.equal(failing.watcher.announced.notified.length, 1);
+  assert.equal(failing.watcher.alert().kind, "warning"); await failing.advance(8 * MINUTE); assert.equal(failing.watcher.alert(), null, "over, though the next check is still to come");
+  const flashing = rig({ notify: () => false }); flashing.providers[0].next.push({ records: [flash(start)] }); flashing.watcher.release(settings()); await settle(); assert.equal(flashing.shown.length, 1); assert.equal(flashing.watcher.announced.lastAlertAt, 0);
+});
+
+test("a window that comes back late, a changed clock and a changed place do not leave the service with old facts", async () => {
+  const { watcher, advance, setClock } = rig(); watcher.hold(settings()); setClock(-60 * MINUTE); await advance(4 * MINUTE); assert.equal(watcher.mode, "background", "the time of day was set back");
+  const plymouth = { lat: 50.4, lon: -4.1 }; watcher.release(settings({ place: plymouth, hazardAlerts: { floods: true } })); await settle(); assert.deepEqual(watcher.settings.place, plymouth); assert.equal(watcher.hazards.state.status.flood.checkedAt > 0, true);
+  watcher.release(settings({ keepWatching: false })); assert.equal(watcher.mode, "off"); assert.equal(watcher.settings, null);
+});
+
+test("quiet is only claimed for the time that was watched", async () => {
+  const { watcher, advance, now } = rig(); watcher.release(settings()); await settle(); const line = () => watcher.glance().find((item) => item.id === "lightning").detail;
+  assert.equal(line(), "None seen within 100 miles in the past 15 minutes"); await advance(50 * MINUTE); assert.equal(line(), "None seen within 100 miles in the past hour");
+  const reply = watcher.hold(settings()); assert.equal(reply.watchedSince, start - 15 * MINUTE);
+  watcher.release(settings({ watchedSince: now() - 20 * MINUTE, closest: { miles: 30.2, at: now() - 5 * MINUTE, direction: "west" } })); await settle();
+  assert.equal(watcher.glance()[0].title, "Lightning 30 miles away, west"); await advance(56 * MINUTE); assert.equal(line(), "None seen within 100 miles in the past hour");
+  watcher.release(settings({ closest: { miles: 3, at: now(), direction: "<b>" } })); await settle(); assert.match(line(), /^None seen/);
 });

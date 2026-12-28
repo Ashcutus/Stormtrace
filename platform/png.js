@@ -1,5 +1,8 @@
 import { inflateSync } from "node:zlib";
 
+const CRC = Uint32Array.from({ length: 256 }, (_, value) => { for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1; return value; });
+const checksum = (bytes) => { let crc = 0xffffffff; for (let i = 0; i < bytes.length; i += 1) crc = CRC[(crc ^ bytes[i]) & 255] ^ (crc >>> 8); return (crc ^ 0xffffffff) >>> 0; };
+
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 
@@ -7,18 +10,21 @@ const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 export function decodePng(input, { maxPixels = 8_000_000 } = {}) {
   const file = Buffer.from(input.buffer ?? input, input.byteOffset ?? 0, input.byteLength);
   if (file.length < 57 || !file.subarray(0, 8).equals(SIGNATURE)) throw new Error("not a PNG");
-  let header = null, palette = null, clear = null;
+  let header = null, palette = null, clear = null, ended = false;
   const parts = [];
   for (let at = 8; at + 12 <= file.length;) {
     const length = file.readUInt32BE(at), kind = file.toString("latin1", at + 4, at + 8), body = file.subarray(at + 8, at + 8 + length);
-    if (body.length !== length) throw new Error("truncated PNG");
+    if (at + 12 + length > file.length) throw new Error("truncated PNG");
+    // A damaged picture must not pass for lightning that was seen, or for a quiet sky.
+    if (checksum(file.subarray(at + 4, at + 8 + length)) !== file.readUInt32BE(at + 8 + length) || (kind === "IHDR") !== (at === 8) || (kind === "IHDR" && length !== 13)) throw new Error("malformed PNG");
     if (kind === "IHDR") header = { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], colour: body[9], interlaced: body[12] };
     else if (kind === "PLTE") palette = body;
     else if (kind === "tRNS") clear = body;
     else if (kind === "IDAT") parts.push(body);
-    else if (kind === "IEND") break;
+    else if (kind === "IEND") { ended = true; break; }
     at += 12 + length;
   }
+  if (!ended) throw new Error("truncated PNG");
   const { width, height, depth, colour, interlaced } = header ?? {}, channels = CHANNELS[colour];
   if (!width || !height || width * height > maxPixels || !channels || interlaced || !(depth === 8 || ((colour === 3 || colour === 0) && [1, 2, 4].includes(depth))) || (colour === 3 && !palette)) throw new Error("unsupported PNG");
   const stride = Math.ceil(width * channels * depth / 8), step = Math.max(1, channels * depth / 8);

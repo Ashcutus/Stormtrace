@@ -10,13 +10,11 @@
   const WARNING_RANK = { RED: 0, AMBER: 1 };
   const CHECK_MS = 5 * 60 * 1000;
   const UK_WARNINGS = 'metoffice-warnings-esri';
-  // England, as [west, south, east, north].
-  const FLOODS = [-6.5, 49.8, 2, 55.9];
   // The sources that have anything to say about a place. Elsewhere none is asked, and its silence is never reported as
   // "no warnings". Only a warning's own area decides whether it applies.
   const sourcesFor = {
     warning: ({ lat, lon }) => C.warningSourcesFor(lat, lon),
-    flood: ({ lat, lon }) => lon >= FLOODS[0] && lat >= FLOODS[1] && lon <= FLOODS[2] && lat <= FLOODS[3] ? ['flood'] : [],
+    flood: ({ lat, lon }) => C.floodsCover(lat, lon) ? ['flood'] : [],
     earthquake: () => ['earthquake'],
   };
   // Met Office warnings are always given in UK local time, the others in the time of this device.
@@ -101,11 +99,12 @@
     let timer = null, soon = null, generation = 0;
     function notified() { try { const v = JSON.parse(storage?.getItem(NOTIFIED_KEY) || '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; } }
     function remember(keys) { try { storage?.setItem(NOTIFIED_KEY, JSON.stringify(keys.slice(-MAX_NOTIFIED))); } catch { /* alerts still work for this session */ } }
+    function forget(key) { told.delete(key); remember(notified().filter((k) => k !== key)); }
     /** The active flood warnings whose outline has not been read yet, most severe first. */
     const missingAreas = (records) => [...new Set(records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2)
       .sort((a, b) => a.domainPayload.level - b.domainPayload.level).map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
     /** Matches what is held and passes on anything new. Called for each source as it answers: none waits for another. */
-    function publish() {
+    function publish(announce = true) {
       const settings = readSettings(getSettings?.()), point = getLocation?.();
       const match = { warning: (records, id) => (id === UK_WARNINGS ? warningMatches : worldWarningMatches)(records, point, now()), flood: (records) => floodMatches(records, areas, point), earthquake: (records) => quakeMatches(records, point, settings, now()) };
       const found = [], keys = new Set();
@@ -133,10 +132,17 @@
       }
       state.matches = found.sort((a, b) => a.rank - b.rank);
       // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
-      const seen = notified(), delivered = state.matches.filter((m) => !seen.includes(m.key) && !told.has(m.key)).filter((m) => notify?.(m) === true);
-      // Kept here as well: without storage an alert would come back at every check.
-      for (const m of delivered) told.add(m.key);
-      if (delivered.length) remember([...seen, ...delivered.map((m) => m.key)]);
+      const seen = announce ? notified() : [], delivered = [];
+      for (const m of announce ? state.matches : []) {
+        if (seen.includes(m.key) || told.has(m.key)) continue;
+        // True when it was shown, or a promise of that: one that could not be shown is tried again at the next check.
+        const shown = notify?.(m);
+        if (shown !== true && typeof shown?.then !== 'function') continue;
+        // Kept here as well: without storage an alert would come back at every check.
+        told.add(m.key); delivered.push(m.key);
+        if (shown !== true) shown.then((ok) => { if (ok !== true) forget(m.key); }, () => forget(m.key));
+      }
+      if (delivered.length) remember([...seen, ...delivered]);
       onChange(state);
     }
     /** Area outlines rarely change, so they are kept. Severe warnings come first, and one that fails goes to the back. */
@@ -187,7 +193,9 @@
     function again() { timer = setTimer(() => { again(); return check(); }, CHECK_MS); }
     /** A check that is still under way must not announce anything after this. */
     function stop() { generation += 1; clearTimer(timer); clearTimer(soon); timer = soon = null; }
-    return { state, check, start, stop };
+    /** Compares what is held with the time and place of the moment, without asking any source. */
+    const refresh = () => publish(false);
+    return { state, check, refresh, start, stop };
   }
 
   C.HazardAlerts = Object.freeze({ DEFAULTS, NOTIFIED_KEY, MAX_NOTIFIED, readSettings, warningMatches, worldWarningMatches, floodMatches, quakeMatches, create: createHazardAlerts });

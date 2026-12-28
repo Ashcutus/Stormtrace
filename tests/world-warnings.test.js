@@ -21,16 +21,20 @@ v=json.load(sys.stdin)
 print(json.dumps(normalize(v['id'],v['raw'],v['now'])))
 `, { id, raw, now });
 
-test('region boxes route saved coordinates and include neighbouring sources', () => {
+test('country outlines route saved coordinates and include neighbouring sources', () => {
   const places = [
     [51.507, -0.128, 'metoffice-warnings-esri'], [54.597, -5.93, 'metoffice-warnings-esri'],
     [53.35, -6.26, 'meteoalarm-ireland'], [40.71, -74, 'nws-warnings'],
     [61.22, -149.9, 'nws-warnings'], [21.31, -157.86, 'nws-warnings'],
     [43.65, -79.38, 'eccc-warnings'], [59.91, 10.75, 'meteoalarm-norway'],
     [48.58, 7.75, 'meteoalarm-france', 'meteoalarm-germany'], [35.68, 139.69],
-    [52, 178, 'nws-warnings'], [13.45, 144.75, 'nws-warnings'], [18.46, -66.1, 'nws-warnings'],
+    [51.88, -176.65, 'nws-warnings'], [52.9, 173.1, 'nws-warnings'], [13.45, 144.75, 'nws-warnings'], [18.46, -66.1, 'nws-warnings'],
     [28.29, -16.62, 'meteoalarm-spain'], [38.72, -27.22, 'meteoalarm-portugal'],
-    [32.75, -17, 'meteoalarm-portugal']
+    [32.75, -17, 'meteoalarm-portugal'],
+    // Places that country boxes get wrong: missed, or taken for a neighbour.
+    [48.38, -89.25, 'eccc-warnings'], [45.41, -75.7, 'eccc-warnings'], [49.25, -123.12, 'eccc-warnings'], [41.92, 8.74, 'meteoalarm-france'], [35.29, -2.94, 'meteoalarm-spain'],
+    [48.14, 11.58, 'meteoalarm-germany'], [41.39, 2.16, 'meteoalarm-spain'], [59.33, 18.07, 'meteoalarm-sweden'], [60.17, 24.94, 'meteoalarm-finland'], [49.92, -6.3, 'metoffice-warnings-esri'],
+    [41.01, 28.95], [36.82, 10.17], [19.43, -99.13], [25.06, -77.34], [59.94, 30.31]
   ];
   for (const [lat, lon, first, second] of places) {
     const ids = C.warningSourcesFor(lat, lon);

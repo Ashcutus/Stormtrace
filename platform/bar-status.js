@@ -8,7 +8,7 @@ export function sanitizeBarStatus(value, now = Date.now()) {
   if (value === null || value?.alert === null) return null;
   const alert = value?.alert;
   if (!alert || typeof alert !== "object" || !BAR_ALERT_KINDS.includes(alert.kind)) throw new TypeError("invalid bar alert");
-  const until = Number(alert.until);
+  const until = alert.until;
   if (!Number.isFinite(until) || until <= now || until > now + BAR_ALERT_MAX_MS) throw new TypeError("invalid bar alert expiry");
   const title = typeof alert.title === "string" ? alert.title.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 140) : "";
   return { kind: alert.kind, title, until };
@@ -19,7 +19,7 @@ const plain = (value, limit) => typeof value === "string" ? value.replace(/[\u00
 /** The lines of the card under the bar icon. They expire like the alert, so an old summary is never shown as current. */
 export function sanitizeGlance(value, now = Date.now()) {
   if (value == null) return null;
-  const until = Number(value.until);
+  const until = value.until;
   if (!Array.isArray(value.lines) || value.lines.length > 10 || !Number.isFinite(until) || until <= now || until > now + BAR_ALERT_MAX_MS) throw new TypeError("invalid summary");
   return { until, lines: value.lines.map((line) => {
     const title = plain(line?.title, 140);

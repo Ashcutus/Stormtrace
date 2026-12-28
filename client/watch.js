@@ -6,11 +6,11 @@
   const read = (storage, key) => { try { return storage?.getItem(key) ?? null; } catch { return null; } };
 
   function create({ describe, onReply, fetch: fetcher = (...args) => globalThis.fetch(...args), storage = globalThis.StormtracePlatform?.settingsStorage, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    let timer = null, queue = Promise.resolve(), received = read(storage, BATCH_KEY), closing = false, supported = false;
+    let timer = null, queue = Promise.resolve(), received = read(storage, BATCH_KEY), taken = null, closing = false, supported = false;
     // One at a time, so a late "still here" can never arrive after the window has let go.
-    function send(action) {
+    function send(action, extra) {
       const next = queue.then(async () => {
-        const response = await fetcher("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, received, ...describe() }), signal: AbortSignal.timeout(3000) });
+        const response = await fetcher("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, received, taken, ...describe(), ...extra }), signal: AbortSignal.timeout(3000) });
         if (!response.ok) throw new Error("unavailable");
         return response.json();
       });
@@ -22,17 +22,20 @@
       try {
         const reply = await send("hold");
         supported = reply.supported === true;
-        const lightning = reply.lightning?.id && reply.lightning.id !== received ? { id: String(reply.lightning.id), cells: C.unpackCells(reply.lightning.cells) } : null;
-        onReply({ supported, alerted: reply.alerted, notified: reply.notified, lastAlertAt: reply.lastAlertAt, lightning });
+        const lightning = reply.lightning?.id && reply.lightning.id !== received && reply.lightning.id !== taken ? { id: String(reply.lightning.id), cells: C.unpackCells(reply.lightning.cells) } : null;
+        if (lightning) taken = lightning.id;
+        onReply({ supported, alerted: reply.alerted, notified: reply.notified, lastAlertAt: reply.lastAlertAt, watchedSince: reply.watchedSince, lightning });
       } catch { /* the local service is asked again in a minute */ }
       if (!closing) timer = setTimer(hold, HEARTBEAT_MS);
     }
     return {
+      /** Also for news that cannot wait a minute, such as a changed setting. */
       start: hold,
       get supported() { return supported; },
       /** The lightning in this batch is in the archive, so the service can forget it. */
       received(id) { received = id; try { storage?.setItem(BATCH_KEY, id); } catch { /* it is offered again next time */ } },
-      release() { closing = true; clearTimer(timer); return send("release"); },
+      /** The window closes, and the service goes on alone when `watch` says so. */
+      release({ watch = true } = {}) { closing = true; clearTimer(timer); return send("release", watch ? {} : { keepWatching: false }); },
     };
   }
 

@@ -184,6 +184,8 @@
     lastNearbyStrikeAt: 0,
     closestNearby: null,
     homeLightning: "starting",
+    homeGaps: false,
+    watchedSince: null, // From when lightning at the saved location is known without a break.
     // A brand-new install has no saved settings; existing users never see the welcome.
     welcomeSeen: persisted.welcomeSeen === true || Object.keys(persisted).length > 0,
     mapBrightness: readRangeSetting(persisted.mapBrightness, 100, 70, 140),
@@ -233,6 +235,8 @@
     window.addEventListener("focus", refreshOmarchyTheme);
     setInterval(() => {
       settleCells(); archiveOlderCells(); trimMemory(); scheduleRender(); scheduleStats();
+      // A warning can end between two checks.
+      hazardAlerts?.refresh();
       // The bar icon keeps watch while the window is hidden.
       if (document.hidden) updateProximityStats();
     }, 60000);
@@ -243,7 +247,7 @@
       event.preventDefault();
       const saved = () => postNativeAction("saved");
       // When the background watcher goes on alone, it needs the place and what was already announced.
-      saveOpenCells(() => { if (event.detail?.watch && watchTurns) watchTurns.release().then(saved, saved); else saved(); });
+      saveOpenCells(() => { if (watchTurns) watchTurns.release({ watch: event.detail?.watch === true }).then(saved, saved); else saved(); });
     });
 
     if (!window.L) {
@@ -491,7 +495,7 @@
     }
     const keepWatching = $("#keepWatchingToggle");
     keepWatching.checked = state.keepWatching;
-    keepWatching.addEventListener("change", () => { state.keepWatching = keepWatching.checked; saveSettings(); });
+    keepWatching.addEventListener("change", () => { state.keepWatching = keepWatching.checked; saveSettings(); watchTurns?.start(); });
     shareKeepWatching();
     els.exitButton.addEventListener("click", () => {
       els.exitButton.disabled = true;
@@ -917,6 +921,7 @@
     if (state.userLocation) {
       const home = core.LIGHTNING_SATELLITES.filter(({ id }) => homeSatellites().has(id)).map(({ name }) => name), all = (names) => home.length > 0 && home.every((name) => names.includes(name));
       state.homeLightning = all(failed) ? "offline" : all(waiting) ? "starting" : "watching";
+      state.homeGaps = home.some((name) => failed.includes(name) || gaps.includes(name));
     }
     if (!watching.length) setStatus("paused", "No coverage here", "No free lightning satellite watches this area");
     else if (failed.length === watching.length) setStatus("error", "Reconnecting", `${failed.join(" and ")} could not be reached`);
@@ -1079,6 +1084,7 @@
 
   function pauseMonitoring() {
     state.monitoringPaused = true;
+    state.watchedSince = null;
     lightningFeed.stop();
     stopDemo();
     setStatus("paused", "Paused", "Lightning stopped · other views remain available");
@@ -1119,15 +1125,18 @@
       place: state.userLocation && { lat: state.userLocation.lat, lon: state.userLocation.lon }, radiusMiles: state.radiusMiles,
       notifications: state.notificationsEnabled && platform.notificationAdapter.permission() === "granted",
       keepWatching: state.keepWatching, lightning: !state.monitoringPaused, hazardAlerts: state.hazardAlerts,
-      alerted: alertedFiles(), notified, lastAlertAt: state.lastAlertAt,
+      alerted: alertedFiles(), notified, lastAlertAt: state.lastAlertAt, closest: state.closestNearby, watchedSince: state.watchedSince,
     };
   }
 
   /** The window takes over from the background watcher: what it announced, and the lightning it saw. */
-  function takeOverWatch({ alerted: files, notified, lastAlertAt, lightning }) {
-    if (files) rememberAlerted(files);
-    if (Array.isArray(notified)) try { platform.settingsStorage.setItem(core.HazardAlerts.NOTIFIED_KEY, JSON.stringify(notified)); } catch { /* remembered by the service */ }
-    if (Number.isFinite(lastAlertAt)) state.lastAlertAt = Math.max(state.lastAlertAt, lastAlertAt);
+  function takeOverWatch({ alerted: files, notified, lastAlertAt, watchedSince, lightning }) {
+    // Something may have been announced here while the answer was on its way.
+    const announced = core.mergeAnnounced({ alerted: files, notified, lastAlertAt }, describeWatch());
+    if (announced.alerted) rememberAlerted(announced.alerted);
+    try { platform.settingsStorage.setItem(core.HazardAlerts.NOTIFIED_KEY, JSON.stringify(announced.notified)); } catch { /* remembered by the service */ }
+    state.lastAlertAt = announced.lastAlertAt;
+    if (Number.isFinite(watchedSince)) state.watchedSince = watchedSince;
     shareKeepWatching();
     if (!lightning) return;
     watched = lightning;
@@ -1135,8 +1144,16 @@
     if (!historyLoaded) return;
     const oldest = Date.now() - CELL_DETAIL_MS;
     const { changed } = joinWatchedLightning([...state.strikes.values()], (cell) => !core.isRecentCell(cell) || cell.time >= oldest);
-    for (const record of changed) { const known = state.strikes.get(record.id); if (known) { known.flashes = record.flashes; known.latest = record.latest; moveCell(known, record); } }
-    ingestStrikes(changed, false, false);
+    addSaved(changed);
+  }
+
+  /** Adds saved cells. New lightning can be ahead of them, with a count that has only just begun: the fuller one stays. */
+  function addSaved(records) {
+    for (const record of records) {
+      const known = state.strikes.get(record.id);
+      if (known && record.flashes > known.flashes) { known.flashes = record.flashes; known.latest = Math.max(known.latest, record.latest); moveCell(known, record); }
+    }
+    ingestStrikes(records, false, false);
   }
 
   /** Adds what the background watcher saw to these records, and writes it down before the service may forget it. */
@@ -1150,7 +1167,8 @@
     };
     const joined = globalThis.StormtraceWatch.joinWatched(records, cells.filter(wanted), origin);
     const rows = joined.changed.map(normalizeStrike).filter(Boolean), done = () => watchTurns?.received(id);
-    try { if (state.db) platform.strikeStorage.write(state.db, rows, done); else done(); } catch { /* it is offered again next time */ }
+    // Without storage it is on the map only, and the service keeps it.
+    try { if (state.db) platform.strikeStorage.write(state.db, rows, done); } catch { /* it is offered again next time */ }
     return joined;
   }
 
@@ -1779,7 +1797,10 @@
   let approximatePosition = null;
 
   function applyLocation(coords, source = "automatic", recenter = true) {
+    const before = state.userLocation ? [...homeSatellites()].join() : null;
     state.userLocation = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy, source };
+    // A satellite sees its whole side of the earth, so only other satellites start with nothing.
+    if ([...homeSatellites()].join() !== before) state.watchedSince = null;
     approximatePosition = null;
     els.approximateLocationButton.hidden = true;
     updateLocationLayers();
@@ -2027,9 +2048,10 @@
 
   /** The lines of the card under the bar icon. */
   function currentGlance() {
+    if (state.userLocation && !state.monitoringPaused) state.watchedSince ??= core.lightningLookBack(state.userLocation, state.radiusMiles, Date.now());
     return core.glanceLines({
       place: state.userLocation, radiusMiles: state.radiusMiles, now: Date.now(), hazards: hazardAlerts?.state.matches, hazardStatus: hazardAlerts?.state.status,
-      lightning: { covered: Boolean(state.userLocation) && homeSatellites().size > 0, state: state.monitoringPaused ? "paused" : state.homeLightning, closest: state.closestNearby },
+      lightning: { covered: Boolean(state.userLocation) && homeSatellites().size > 0, state: state.monitoringPaused ? "paused" : state.homeLightning, gaps: state.homeGaps, since: state.watchedSince, closest: state.closestNearby },
     });
   }
 
@@ -2218,7 +2240,7 @@
   function openDatabase() { return platform.strikeStorage.open(); }
 
   async function loadHistory() {
-    if (!state.db) { ingestStrikes(joinWatchedLightning([]).records, false, false); historyLoaded = true; return; }
+    if (!state.db) { addSaved(joinWatchedLightning([]).records); historyLoaded = true; return; }
     const saved = await platform.strikeStorage.load(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
     // Lightning that versions before 2.0 saved came from a network whose data may not be used this way.
     const retired = saved.filter((record) => !record.satellite && !String(record.id).startsWith("provider:") && record.provenance?.provider !== "lightning-history");
@@ -2233,7 +2255,7 @@
       if (origins.has(key)) record.provenance = origins.get(key); else origins.set(key, record.provenance);
     }
     // Before older cells are joined into hours, while both counts of the same five minutes can still be compared.
-    ingestStrikes(joinWatchedLightning(records).records, false, false);
+    addSaved(joinWatchedLightning(records).records);
     historyLoaded = true;
     archiveOlderCells(true);
     els.historyState.textContent = records.length ? `${records.length.toLocaleString()} saved points` : "Building from this session";
