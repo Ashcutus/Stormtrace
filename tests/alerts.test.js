@@ -184,3 +184,17 @@ test('a widespread flood is checked to the end, severe warnings first, and says 
     alerts.stop();
   } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; delete globalThis.document; }
 });
+
+test('the bar card shows only what the service says, bounded, and who is watching', () => {
+  const qml = readFileSync(new URL('../BarWidget.qml', import.meta.url), 'utf8'), card = readFileSync(new URL('../BarCard.qml', import.meta.url), 'utf8');
+  const context = vm.createContext({}); for (const name of ['glanceFrom', 'watchFrom']) vm.runInContext(qml.match(new RegExp(`  function ${name}\\(output\\) \\{[\\s\\S]*?\\n  \\}`))[0], context);
+  const read = (value) => JSON.parse(JSON.stringify(context.glanceFrom(typeof value === 'string' ? value : JSON.stringify({ glance: value }))));
+  assert.deepEqual(read([{ id: 'lightning', title: 'No lightning nearby', detail: 'None', urgent: false }, { id: 'x' }, null, { id: 'flood', title: 'y'.repeat(500), detail: 5, urgent: 'yes' }]),
+    [{ id: 'lightning', title: 'No lightning nearby', detail: 'None', urgent: false }, { id: 'flood', title: 'y'.repeat(140), detail: '', urgent: false }]);
+  assert.equal(read(Array.from({ length: 50 }, () => ({ id: 'rain', title: 'a' }))).length, 10);
+  for (const value of ['invalid', '{}', null, 'null', '{"glance":{}}']) assert.deepEqual(read(value), []);
+  assert.deepEqual(['window', 'background', 'other'].map((mode) => context.watchFrom(JSON.stringify({ watch: { mode } }))), ['window', 'background', 'off']); assert.equal(context.watchFrom('{}'), 'off');
+  // Text from the sources must never be drawn as markup.
+  assert.equal(card.match(/^\s*Text \{/gm).length, card.match(/textFormat: Text\.PlainText/g).length);
+  for (const id of ['place', 'lightning', 'storm', 'rain', 'warning', 'flood', 'earthquake', 'clear', 'failed']) assert.match(card, new RegExp(`\\b${id}: "`), id);
+});

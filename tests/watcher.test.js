@@ -86,13 +86,18 @@ test("old lightning, quiet settings and paused lightning announce nothing", asyn
 });
 
 test("official warnings are announced once and stay new for the window when notifications are off", async () => {
-  const warning = { id: "w", observedAt: start, validFrom: start, validTo: start + 5 * 3600000, geometry: { type: "Polygon", coordinates: [[[-75, 39], [-73, 39], [-73, 41], [-75, 41], [-75, 39]]] }, domainPayload: { badge: "RED", title: "WIND" } };
-  const on = rig({ hazards: { warnings: [warning] } }); on.watcher.release(settings({ hazardAlerts: { warnings: true } })); await settle();
+  const warning = { id: "w", observedAt: start, validFrom: start, validTo: start + 5 * 3600000, geometry: { type: "Polygon", coordinates: [[[-5, 50], [-3, 50], [-3, 51], [-5, 51], [-5, 50]]] }, domainPayload: { badge: "RED", title: "WIND" } };
+  const plymouth = { lat: 50.4, lon: -4.1 };
+  const on = rig({ hazards: { warnings: [warning] } }); on.watcher.release(settings({ place: plymouth, hazardAlerts: { warnings: true } })); await settle();
   assert.equal(on.shown.length, 1); assert.match(on.shown[0].title, /^Red weather warning/);
-  const reply = on.watcher.hold(settings({ hazardAlerts: { warnings: true } })); assert.equal(reply.notified.length, 1);
-  on.watcher.release(settings({ hazardAlerts: { warnings: true }, notified: reply.notified })); await settle(); assert.equal(on.shown.length, 1);
-  const off = rig({ hazards: { warnings: [warning] } }); off.watcher.release(settings({ notifications: false, hazardAlerts: { warnings: true } })); await settle();
+  const reply = on.watcher.hold(settings({ place: plymouth, hazardAlerts: { warnings: true } })); assert.equal(reply.notified.length, 1);
+  on.watcher.release(settings({ place: plymouth, hazardAlerts: { warnings: true }, notified: reply.notified })); await settle(); assert.equal(on.shown.length, 1);
+  const off = rig({ hazards: { warnings: [warning] } }); off.watcher.release(settings({ place: plymouth, notifications: false, hazardAlerts: { warnings: true } })); await settle();
   assert.equal(off.shown.length, 0); assert.deepEqual(off.watcher.hold(settings()).notified, []);
+  // The Met Office is not asked about anywhere else, and its silence there means nothing.
+  const abroad = rig({ hazards: { warnings: [warning] } }); abroad.watcher.release(settings({ hazardAlerts: { warnings: true, floods: true } })); await settle();
+  assert.deepEqual(abroad.watcher.hazards.state.status, { warning: { uncovered: true }, flood: { uncovered: true } }); assert.equal(abroad.shown.length, 0);
+  assert.ok(!abroad.watcher.glance().some((line) => line.id === "clear"));
 });
 
 test("the window gets what was seen while it was closed until it says it has it", async () => {
@@ -163,8 +168,13 @@ test("the card says what is nearby, what is not, and what could not be checked",
   assert.equal(line({ lightning: { covered: true, state: "watching", closest: { miles: 60, at: now, direction: "east" } } })[0].urgent, false);
   assert.match(line({ lightning: { covered: false } })[0].title, /No lightning coverage/); assert.match(line({ lightning: { covered: true, state: "offline" } })[0].title, /unavailable/);
   const hazards = line({ hazards: [{ kind: "warning", title: "Red weather warning at your location", body: "Met Office" }], hazardStatus: { warning: { checkedAt: now }, flood: { checkedAt: now - 3 * MINUTE }, earthquake: { error: true } } });
-  assert.deepEqual(hazards.map((item) => item.title), ["Red weather warning at your location", "No lightning nearby", "No flood warnings for you", "Could not check earthquakes"]);
-  assert.equal(hazards[2].detail, "Checked 3 min ago"); sanitizeGlance({ lines: hazards, until: Date.now() + 1000 });
+  assert.deepEqual(hazards.map((item) => item.title), ["Red weather warning at your location", "No lightning nearby", "No other hazard alerts for you", "Could not check earthquakes"]);
+  const status = (hazardStatus) => line({ hazardStatus }).slice(1).map((item) => [item.id, item.title, item.detail]);
+  assert.deepEqual(status({ earthquake: { checkedAt: now }, warning: { checkedAt: now }, flood: { checkedAt: now, unchecked: 12 } }), [["clear", "No hazard alerts for you", "Checked amber and red UK weather warnings and earthquakes just now"], ["failed", "Still checking England flood warnings", "12 areas to go"]]);
+  assert.deepEqual(status({ warning: { uncovered: true }, flood: { uncovered: true } }).map((item) => item.slice(0, 2)), [["failed", "No weather warnings or flood warnings from Stormtrace here"]]);
+  assert.equal(C.lightningAlertText({ lat: home.lat, lon: home.lon, satellite: "goes19", time: now }, 0.4, { place: home, now }).body.split(" · ")[0], "Less than a mile away");
+  assert.equal(C.lightningAlertText({ lat: home.lat + 0.2, lon: home.lon, satellite: "goes19", time: now }, 13.8, { place: home, now }).body.split(" · ")[0], "About 14 miles away");
+  assert.equal(hazards[2].detail, "Checked England flood warnings 3 min ago"); sanitizeGlance({ lines: hazards, until: Date.now() + 1000 });
 });
 
 test("notifications open Stormtrace, replace the last of their kind, and carry no markup", async () => {

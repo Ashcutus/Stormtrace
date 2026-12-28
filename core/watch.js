@@ -50,7 +50,7 @@
     const where = region || `to the ${compass(bearing(place, record))}`;
     return {
       title: "Lightning inside your alert radius",
-      body: `${record.satellite ? "About " : ""}${milesText(miles).toLowerCase()} away · ${where} · ${record.satellite === "meteosat" ? "seen" : "detected"} ${minutesAgo(record.latest ?? record.time, now)}`,
+      body: `${miles < 1 || !record.satellite ? milesText(miles) : `About ${milesText(miles)}`} away · ${where} · ${record.satellite === "meteosat" ? "seen" : "detected"} ${minutesAgo(record.latest ?? record.time, now)}`,
     };
   }
 
@@ -125,7 +125,9 @@
     });
   }
 
-  const HAZARD_NAMES = { warning: "weather warnings", flood: "flood warnings", earthquake: "earthquakes" };
+  // Named as narrowly as they are checked: a yellow warning, or a flood in Wales, is not looked for.
+  const HAZARD_NAMES = { warning: "amber and red UK weather warnings", flood: "England flood warnings", earthquake: "earthquakes" };
+  const HAZARD_KINDS = { warning: "weather warnings", flood: "flood warnings" };
   /**
    * The lines of the card under the bar icon. The window writes them while it is open and the background watcher while it is
    * closed, so both read the same.
@@ -142,12 +144,16 @@
     else if (closest && closest.miles <= CLOSEST_LIMIT_MILES) lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${minutesAgo(closest.at, now)}`, urgent: closest.miles <= radiusMiles });
     else lines.push({ id: "lightning", title: "No lightning nearby", detail: `None within ${CLOSEST_LIMIT_MILES} miles in the past hour`, urgent: false });
     if (rain) lines.push({ id: "rain", ...rain });
-    const kinds = Object.keys(hazardStatus).filter((kind) => HAZARD_NAMES[kind]);
+    const kinds = Object.keys(HAZARD_NAMES).filter((kind) => hazardStatus[kind]);
     const quiet = kinds.filter((kind) => !hazards.some((match) => match.kind === kind));
-    const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
-    const failed = quiet.filter((kind) => hazardStatus[kind].error), clear = quiet.filter((kind) => !hazardStatus[kind].error && hazardStatus[kind].checkedAt);
-    if (clear.length) lines.push({ id: "clear", title: `No ${list(clear.map((kind) => HAZARD_NAMES[kind]))} for you`, detail: `Checked ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}`, urgent: false });
+    const list = (names, word = "and") => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${word} ${names.at(-1)}`;
+    const uncovered = quiet.filter((kind) => hazardStatus[kind].uncovered), failed = quiet.filter((kind) => hazardStatus[kind].error);
+    const partly = quiet.filter((kind) => !hazardStatus[kind].error && hazardStatus[kind].unchecked);
+    const clear = quiet.filter((kind) => !hazardStatus[kind].error && !hazardStatus[kind].unchecked && hazardStatus[kind].checkedAt);
+    if (clear.length) lines.push({ id: "clear", title: hazards.length ? "No other hazard alerts for you" : "No hazard alerts for you", detail: `Checked ${list(clear.map((kind) => HAZARD_NAMES[kind]))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}`, urgent: false });
+    if (partly.length) lines.push({ id: "failed", title: `Still checking ${list(partly.map((kind) => HAZARD_NAMES[kind]))}`, detail: `${partly.reduce((sum, kind) => sum + hazardStatus[kind].unchecked, 0)} areas to go`, urgent: false });
     if (failed.length) lines.push({ id: "failed", title: `Could not check ${list(failed.map((kind) => HAZARD_NAMES[kind]))}`, detail: "Stormtrace keeps trying. Check the official source.", urgent: false });
+    if (uncovered.length) lines.push({ id: "failed", title: `No ${list(uncovered.map((kind) => HAZARD_KINDS[kind]), "or")} from Stormtrace here`, detail: "It has no official source for this place. Check your national weather service.", urgent: false });
     return lines;
   }
 

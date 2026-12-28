@@ -286,7 +286,8 @@ function barSummary(watcher) {
   const watching = watcher.snapshot().mode === "background";
   // Until the first files arrive, what the window said last still holds.
   const alert = watching ? watcher.alert() || (watcher.starting ? currentBarAlert(barAlert) : null) : currentBarAlert(barAlert);
-  return { alert, glance: watching ? watcher.glance() : currentGlance(barGlance) };
+  // For the first few seconds the closed window still knows more than the service does.
+  return { alert, glance: watching ? (watcher.starting && currentGlance(barGlance)) || watcher.glance() : currentGlance(barGlance) };
 }
 
 function json(response, status, body) {

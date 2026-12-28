@@ -9,6 +9,10 @@
   const DEFAULTS = Object.freeze({ warnings: false, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
   const WARNING_RANK = { RED: 0, AMBER: 1 };
   const UK_WARNINGS = 'metoffice-warnings-esri';
+  // Where each source has anything to say, as [west, south, east, north]. Elsewhere it is not asked, and its silence is
+  // never reported as "no warnings". Only a warning's own area decides whether it applies.
+  const COVERAGE = { warning: [-9, 49.5, 2.5, 61.5], flood: [-6.5, 49.8, 2, 55.9] };
+  const covers = (kind, { lat, lon }) => { const box = COVERAGE[kind]; return !box || (lon >= box[0] && lat >= box[1] && lon <= box[2] && lat <= box[3]); };
   // Met Office warnings are always given in UK local time.
   const ukDate = (value) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' }).format(value) + ' UK local';
 
@@ -77,6 +81,8 @@
       const found = [];
       for (const [kind, setting] of Object.entries(KINDS)) {
         if (demo || !point || !settings[setting]) { delete held[kind]; delete state.status[kind]; continue; }
+        if (!covers(kind, point)) { delete held[kind]; state.status[kind] = { uncovered: true }; continue; }
+        if (state.status[kind]?.uncovered) delete state.status[kind];
         const matches = held[kind] ? match[kind](held[kind]) : [];
         if (state.status[kind]) state.status[kind].count = matches.length;
         found.push(...matches);
@@ -108,7 +114,7 @@
       publish();
       if (!state.checking) return state;
       const source = async (kind, load, then) => {
-        if (!settings[KINDS[kind]]) return;
+        if (!settings[KINDS[kind]] || !covers(kind, point)) return;
         try {
           const records = await load();
           if (!current()) return;

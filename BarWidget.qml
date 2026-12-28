@@ -8,10 +8,14 @@ BarWidget {
   moduleName: "stormtrace.lightning"
 
   property bool serverReady: false
-  // Alert reported by the open window through /api/health: "", "lightning",
+  // Alert from the open window or the background watch, through /api/health: "", "lightning",
   // "warning", "flood" or "earthquake". It expires on the server by itself.
   property string alertKind: ""
   property string alertTitle: ""
+  // The card's lines, and who is watching: "window", "background" or "off".
+  property var glance: []
+  property string watchMode: "off"
+  property bool popupOpen: false
   property string canonicalSourceDir: ""
   property string appVersion: ""
   readonly property string sourceDir: {
@@ -19,15 +23,19 @@ BarWidget {
     return decodeURIComponent(url)
   }
 
-  function launch() {
+  function close() { popupOpen = false }
+
+  function launch(option) {
+    popupOpen = false
     if (!root.bar || !root.sourceDir) return
-    root.bar.run(Util.shellQuote(root.sourceDir + "/start-app.sh"))
+    root.bar.run(Util.shellQuote(root.sourceDir + "/start-app.sh") + (option === "--stop" ? " --stop" : ""))
     launchRefresh.restart()
   }
 
   function refreshHealth() {
     if (!canonicalSourceDir || !appVersion) {
       serverReady = false
+      popupOpen = false
       return
     }
     if (!healthProc.running) healthProc.running = true
@@ -54,6 +62,28 @@ BarWidget {
       return { kind: alert.kind, title: typeof alert.title === "string" ? alert.title.slice(0, 140) : "" }
     } catch (_) {
       return { kind: "", title: "" }
+    }
+  }
+
+  function glanceFrom(output) {
+    try {
+      var lines = JSON.parse(output).glance
+      if (!Array.isArray(lines)) return []
+      return lines.slice(0, 10).filter(function(line) { return line && typeof line.title === "string" && line.title !== "" })
+        .map(function(line) {
+          return { id: String(line.id), title: line.title.slice(0, 140), detail: typeof line.detail === "string" ? line.detail.slice(0, 280) : "", urgent: line.urgent === true }
+        })
+    } catch (_) {
+      return []
+    }
+  }
+
+  function watchFrom(output) {
+    try {
+      var mode = JSON.parse(output).watch.mode
+      return mode === "window" || mode === "background" ? mode : "off"
+    } catch (_) {
+      return "off"
     }
   }
 
@@ -114,6 +144,11 @@ BarWidget {
       var alert = root.serverReady ? root.alertFrom(healthOutput.text) : { kind: "", title: "" }
       root.alertKind = alert.kind
       root.alertTitle = alert.title
+      root.watchMode = root.serverReady ? root.watchFrom(healthOutput.text) : "off"
+      var lines = root.serverReady ? root.glanceFrom(healthOutput.text) : []
+      // The same lines again would only redraw the card.
+      if (JSON.stringify(lines) !== JSON.stringify(root.glance)) root.glance = lines
+      if (!root.serverReady) root.popupOpen = false
     }
   }
 
@@ -129,7 +164,32 @@ BarWidget {
     dimmed: !root.serverReady
     tooltipText: !root.serverReady ? "Start Stormtrace weather and hazard monitor"
       : root.alertTitle !== "" ? "Stormtrace · " + root.alertTitle
-      : "Open Stormtrace · local service ready"
-    onPressed: root.launch()
+      : root.watchMode === "background" ? "Stormtrace · watching in the background"
+      : "Stormtrace · local service ready"
+    // Left opens the card, once there is something to show; any other button goes straight to the window.
+    onPressed: function(mouseButton) {
+      if (mouseButton !== Qt.LeftButton || !root.serverReady) { root.launch(); return }
+      root.popupOpen = !root.popupOpen
+      if (root.popupOpen) root.refreshHealth()
+    }
+  }
+
+  PopupCard {
+    id: popup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.popupOpen
+    contentWidth: popup.fittedContentWidth(Style.space(340))
+    contentHeight: popup.fittedContentHeight(card.implicitHeight)
+
+    BarCard {
+      id: card
+      width: parent.width
+      lines: root.glance
+      watchMode: root.watchMode
+      onOpenRequested: root.launch()
+      onStopRequested: root.launch("--stop")
+    }
   }
 }

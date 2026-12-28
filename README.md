@@ -47,7 +47,9 @@ You can also ask to hear about **amber and red Met Office weather warnings** cov
 
 While Stormtrace is running, on any workspace, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running.
 
-Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and the alerts and the bar icon carry on without it: press the bar icon to bring the window back, and choose **Exit** (or press `Ctrl+Q`) to stop everything.
+Click the icon for a small card with the closest lightning, any warnings that affect you and when they were last checked. **Open Stormtrace** in the card, or a right click on the icon, opens the window.
+
+Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and a small local service carries on checking for you, using far less memory than the window. What it sees is on the map when you open Stormtrace again. To stop it, choose **Stop watching** in the card, or **Exit** in the window (`Ctrl+Q`).
 
 ![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts and hazard alert options](docs/screenshots/activity-monitoring.png)
 

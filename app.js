@@ -2006,6 +2006,7 @@
     else {
       const parts = Object.entries(alertState.status).map(([kind, status]) => {
         const count = alertState.matches.filter((m) => m.kind === kind).length;
+        if (status.uncovered) return `${HAZARD_LABELS[kind]}: no source for your location`;
         if (status.error && !status.checkedAt) return `${HAZARD_LABELS[kind]}: check failed, retrying`;
         return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.error ? " (last check failed)" : ""}`;
       });
