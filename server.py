@@ -50,6 +50,8 @@ DIAGNOSTICS_ENABLED = os.environ.get("STORMTRACE_DIAGNOSTICS") == "1"
 DIAGNOSTICS_SAMPLE = None
 # Bar alert state reported by the open window; mirrors platform/bar-status.js.
 BAR_ALERT = None
+BAR_GLANCE = None
+GLANCE_LINES = ("place", "lightning", "storm", "rain", "warning", "flood", "earthquake", "clear", "failed")
 BAR_ALERT_KINDS = ("lightning", "warning", "flood", "earthquake")
 BAR_ALERT_MAX_MS = 15 * 60 * 1000
 
@@ -65,8 +67,33 @@ def sanitize_bar_status(value, now):
     return {"kind": alert["kind"], "title": title, "until": until}
 
 
+def plain_text(value, limit):
+    return "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in value).strip()[:limit] if isinstance(value, str) else ""
+
+
+def sanitize_glance(value, now):
+    if value is None: return None
+    until, lines = (value.get("until"), value.get("lines")) if isinstance(value, dict) else (None, None)
+    if not isinstance(lines, list) or len(lines) > 10 or isinstance(until, bool) or not isinstance(until, (int, float)) or not math.isfinite(until) or until <= now or until > now + BAR_ALERT_MAX_MS: raise ValueError("invalid summary")
+    result = []
+    for line in lines:
+        title = plain_text(line.get("title"), 140) if isinstance(line, dict) else ""
+        if not title or line.get("id") not in GLANCE_LINES: raise ValueError("invalid summary line")
+        result.append({"id": line["id"], "title": title, "detail": plain_text(line.get("detail"), 280), "urgent": line.get("urgent") is True})
+    return {"until": until, "lines": result}
+
+
+# Watching without a window needs the Node service. Here the window stays open, hidden, and watches for itself.
+WATCH = {"supported": False, "mode": "window"}
+
+
 def current_bar_alert(now):
     return {"kind": BAR_ALERT["kind"], "title": BAR_ALERT["title"]} if BAR_ALERT and BAR_ALERT["until"] > now else None
+
+
+def current_glance(now):
+    return BAR_GLANCE["lines"] if BAR_GLANCE and BAR_GLANCE["until"] > now else None
+
 DIAGNOSTICS_FIELDS = json.loads((ROOT / "platform/diagnostics-fields.json").read_text())
 
 class Handler(SimpleHTTPRequestHandler):
@@ -79,7 +106,7 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError: return False
 
     def do_POST(self):
-        global DIAGNOSTICS_SAMPLE, BAR_ALERT
+        global DIAGNOSTICS_SAMPLE, BAR_ALERT, BAR_GLANCE
         if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
         if self.path == "/api/radar/setup":
             if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
@@ -90,11 +117,16 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if size < 0 or size > 2048: return self.send_json(413, {})
-                now = int(time.time() * 1000)
-                BAR_ALERT = sanitize_bar_status(json.loads(self.rfile.read(size)), now)
+                if size < 0 or size > 8192: return self.send_json(413, {})
+                now, value = int(time.time() * 1000), json.loads(self.rfile.read(size))
+                alert, glance = sanitize_bar_status(value, now), sanitize_glance(value.get("glance"), now) if isinstance(value, dict) else None
+                BAR_ALERT, BAR_GLANCE = alert, glance
                 return self.send_json(200, {"alert": current_bar_alert(now)})
             except (ValueError, TypeError, AttributeError): return self.send_json(400, {})
+        if self.path == "/api/watch":
+            if self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
+            if not self.headers.get("Content-Type", "").startswith("application/json"): return self.send_json(415, {})
+            return self.send_json(200, WATCH)
         if self.path != "/api/diagnostics": return self.send_json(404, {})
         if not DIAGNOSTICS_ENABLED or self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
         try:
@@ -119,8 +151,12 @@ class Handler(SimpleHTTPRequestHandler):
                 "root": str(ROOT),
                 "pid": os.getpid(),
                 "historyProvider": bool(API_KEY),
+                "watch": WATCH,
                 "alert": current_bar_alert(int(time.time() * 1000)),
+                "glance": current_glance(int(time.time() * 1000)),
             })
+        if parsed.path == "/api/watch":
+            return self.send_json(200, WATCH)
         if parsed.path == "/api/update":
             return self.update_check()
         if parsed.path == "/api/theme":

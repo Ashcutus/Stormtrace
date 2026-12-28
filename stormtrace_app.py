@@ -51,6 +51,8 @@ class StormtraceApplication(Gtk.Application):
         self.stop_process: Gio.Subprocess | None = None
         self.layout_attempts = 0
         self.keep_watching = False
+        # The local service can watch on its own, so nothing has to stay open for it.
+        self.service_watches = False
         self.restore_size: tuple[int, int] | None = None
 
     def do_startup(self) -> None:
@@ -141,6 +143,10 @@ class StormtraceApplication(Gtk.Application):
         if not self.keep_watching or self.is_exiting:
             self._begin_exit()
             return True
+        if self.service_watches:
+            self._explain_background_once()
+            self._begin_exit(watch=True)
+            return True
         if self.is_fullscreen:
             window.unfullscreen()
         else:
@@ -150,7 +156,7 @@ class StormtraceApplication(Gtk.Application):
         return True
 
     def _explain_background_once(self) -> None:
-        """The first time only: a closed window that is still at work should say so."""
+        """The first time only: a closed window whose alerts carry on should say so."""
         marker = profile_paths(GLib)[0] / "background-explained"
         if marker.exists():
             return
@@ -160,11 +166,14 @@ class StormtraceApplication(Gtk.Application):
             return
         notice = Gio.Notification.new("Stormtrace is still watching")
         notice.set_body(
-            "Open it again from the bar. To stop it, choose Exit in the window or press Ctrl+Q there."
+            "Select its bar icon to see what is nearby, open it again, or stop watching."
+            if self.service_watches
+            else "Open it again from the bar. To stop it, choose Exit in the window or press Ctrl+Q there."
         )
         if ICON_PATH.is_file():
             notice.set_icon(Gio.FileIcon.new(Gio.File.new_for_path(str(ICON_PATH))))
-        notice.set_default_action("app.present")
+        if not self.service_watches:
+            notice.set_default_action("app.present")
         self.send_notification("stormtrace-background", notice)
 
     def _on_script_message(
@@ -183,8 +192,9 @@ class StormtraceApplication(Gtk.Application):
             self._begin_exit()
         elif action == "saved":
             self._exit_step_done("page")
-        elif action in ("keep-watching:on", "keep-watching:off"):
-            self.keep_watching = action.endswith(":on")
+        elif action in ("keep-watching:on", "keep-watching:off", "keep-watching:service"):
+            self.keep_watching = not action.endswith(":off")
+            self.service_watches = action.endswith(":service")
 
     def _on_load_changed(
         self, _web_view: WebKit2.WebView, load_event: WebKit2.LoadEvent
@@ -222,15 +232,16 @@ class StormtraceApplication(Gtk.Application):
         )
         self.web_view.evaluate_javascript(script, -1, None, None, None, None, None)
 
-    def _begin_exit(self) -> None:
+    def _begin_exit(self, watch: bool = False) -> None:
+        """Quit. With `watch` the local service stays and goes on watching by itself."""
         if self.is_exiting:
             return
         self.is_exiting = True
         self.exit_steps = {"page", "service"}
         self.exit_timeout_id = GLib.timeout_add_seconds(4, self._finish_exit)
-        self._save_page()
+        self._save_page(watch)
 
-        if not self._manages_default_service():
+        if watch or not self._manages_default_service():
             self._exit_step_done("service")
             return
 
@@ -244,13 +255,16 @@ class StormtraceApplication(Gtk.Application):
         except GLib.Error:
             self._exit_step_done("service")
 
-    def _save_page(self) -> None:
-        """The page writes down its newest lightning and answers "saved"; quitting at once would lose it."""
+    def _save_page(self, watch: bool = False) -> None:
+        """The page writes down its newest lightning, hands over the watch if it goes on, and answers "saved"."""
         if self.web_view is None:
             self._exit_step_done("page")
             return
         # False means that the page has taken the event and will answer.
-        script = "window.dispatchEvent(new CustomEvent('stormtrace:closing', { cancelable: true }))"
+        script = (
+            "window.dispatchEvent(new CustomEvent('stormtrace:closing', "
+            f"{{ cancelable: true, detail: {{ watch: {'true' if watch else 'false'} }} }}))"
+        )
         self.web_view.evaluate_javascript(
             script, -1, None, None, None, self._on_page_asked
         )

@@ -1,0 +1,56 @@
+(() => {
+  "use strict";
+  // The open window and the background watcher take turns. The window says every minute that it is there; when it closes it
+  // lets go, and when it opens again it gets what was seen in between.
+  const C = globalThis.StormtraceCore, BATCH_KEY = "stormtrace:watch-batch", HEARTBEAT_MS = 60000;
+  const read = (storage, key) => { try { return storage?.getItem(key) ?? null; } catch { return null; } };
+
+  function create({ describe, onReply, fetch: fetcher = (...args) => globalThis.fetch(...args), storage = globalThis.StormtracePlatform?.settingsStorage, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
+    let timer = null, queue = Promise.resolve(), received = read(storage, BATCH_KEY), closing = false, supported = false;
+    // One at a time, so a late "still here" can never arrive after the window has let go.
+    function send(action) {
+      const next = queue.then(async () => {
+        const response = await fetcher("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, received, ...describe() }), signal: AbortSignal.timeout(3000) });
+        if (!response.ok) throw new Error("unavailable");
+        return response.json();
+      });
+      queue = next.catch(() => {});
+      return next;
+    }
+    async function hold() {
+      clearTimer(timer);
+      try {
+        const reply = await send("hold");
+        supported = reply.supported === true;
+        const lightning = reply.lightning?.id && reply.lightning.id !== received ? { id: String(reply.lightning.id), cells: C.unpackCells(reply.lightning.cells) } : null;
+        onReply({ supported, alerted: reply.alerted, notified: reply.notified, lastAlertAt: reply.lastAlertAt, lightning });
+      } catch { /* the local service is asked again in a minute */ }
+      if (!closing) timer = setTimer(hold, HEARTBEAT_MS);
+    }
+    return {
+      start: hold,
+      get supported() { return supported; },
+      /** The lightning in this batch is in the archive, so the service can forget it. */
+      received(id) { received = id; try { storage?.setItem(BATCH_KEY, id); } catch { /* it is offered again next time */ } },
+      release() { closing = true; clearTimer(timer); return send("release"); },
+    };
+  }
+
+  /**
+   * Adds the lightning seen while the window was closed to what the archive holds. Both may have counted the five minutes
+   * around closing, where the fuller count has seen everything; hours are only ever counted by one of them.
+   */
+  function joinWatched(saved, cells, origin) {
+    const known = new Map(saved.map((record) => [record.id, record])), changed = [];
+    for (const cell of cells) {
+      const record = known.get(cell.id);
+      if (record && C.isRecentCell(cell) && cell.flashes <= record.flashes) continue;
+      const joined = !record ? { ...cell, deviation: 10000, provenance: origin(cell.satellite) }
+        : C.isRecentCell(cell) ? { ...record, flashes: cell.flashes, lat: cell.lat, lon: cell.lon, time: Math.min(record.time, cell.time), latest: Math.max(record.latest, cell.latest) }
+          : C.joinParts(record, cell);
+      known.set(cell.id, joined); changed.push(joined);
+    }
+    return { records: [...known.values()].sort((a, b) => a.time - b.time), changed };
+  }
+  globalThis.StormtraceWatch = { create, joinWatched };
+})();

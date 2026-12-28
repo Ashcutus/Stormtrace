@@ -160,13 +160,13 @@ test('when a source is offline its last records are matched again for the place 
 
 test('a widespread flood is checked to the end, severe warnings first, and says what is still to come', async () => {
   const saved = globalThis.StormtraceFloods.validBatch, asked = [], timers = [];
-  const [realTimeout, realInterval] = [globalThis.setTimeout, globalThis.setInterval];
+  const realTimeout = globalThis.setTimeout;
   const flood = (index, level) => ({ id: `f${index}`, domainPayload: { status: 'ACTIVE', level, classification: 'Flood warning', headline: 'River', areaId: `area${index}`, sourceTimes: {} } });
   // The one that covers home is the 150th in the list.
   const records = Array.from({ length: 160 }, (_, index) => flood(index, index === 159 ? 1 : 2));
   try {
     globalThis.StormtraceFloods.validBatch = (batch) => batch;
-    globalThis.setTimeout = (run, delay) => { timers.push({ run, delay }); return timers.length; }; globalThis.setInterval = (run, delay) => { timers.push({ run, delay, repeats: true }); return timers.length; };
+    globalThis.setTimeout = (run, delay) => { timers.push({ run, delay }); return timers.length; };
     const alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, fetch: async (url) => {
       if (url === '/api/floods') return { ok: true, json: async () => ({ records }) };
       const id = decodeURIComponent(url.split('id=')[1]); asked.push(id);
@@ -180,7 +180,21 @@ test('a widespread flood is checked to the end, severe warnings first, and says 
     await next.run();
     assert.equal(asked.length, 160); assert.equal(new Set(asked).size, 160); assert.equal(alerts.state.status.flood.unchecked, 0);
     assert.deepEqual(alerts.state.matches.map((match) => match.id), ['f149']);
-    await timers.find((timer) => timer.repeats).run(); assert.equal(asked.length, 160, 'outlines are kept');
+    await timers.find((timer) => timer.delay === 600000).run(); assert.equal(asked.length, 160, 'outlines are kept');
     alerts.stop();
-  } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; delete globalThis.document; }
+  } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; delete globalThis.document; }
+});
+
+test('the bar card shows only what the service says, bounded, and who is watching', () => {
+  const qml = readFileSync(new URL('../BarWidget.qml', import.meta.url), 'utf8'), card = readFileSync(new URL('../BarCard.qml', import.meta.url), 'utf8');
+  const context = vm.createContext({}); for (const name of ['glanceFrom', 'watchFrom']) vm.runInContext(qml.match(new RegExp(`  function ${name}\\(output\\) \\{[\\s\\S]*?\\n  \\}`))[0], context);
+  const read = (value) => JSON.parse(JSON.stringify(context.glanceFrom(typeof value === 'string' ? value : JSON.stringify({ glance: value }))));
+  assert.deepEqual(read([{ id: 'lightning', title: 'No lightning nearby', detail: 'None', urgent: false }, { id: 'x' }, null, { id: 'flood', title: 'y'.repeat(500), detail: 5, urgent: 'yes' }]),
+    [{ id: 'lightning', title: 'No lightning nearby', detail: 'None', urgent: false }, { id: 'flood', title: 'y'.repeat(140), detail: '', urgent: false }]);
+  assert.equal(read(Array.from({ length: 50 }, () => ({ id: 'rain', title: 'a' }))).length, 10);
+  for (const value of ['invalid', '{}', null, 'null', '{"glance":{}}']) assert.deepEqual(read(value), []);
+  assert.deepEqual(['window', 'background', 'other'].map((mode) => context.watchFrom(JSON.stringify({ watch: { mode } }))), ['window', 'background', 'off']); assert.equal(context.watchFrom('{}'), 'off');
+  // Text from the sources must never be drawn as markup.
+  assert.equal(card.match(/^\s*Text \{/gm).length, card.match(/textFormat: Text\.PlainText/g).length);
+  for (const id of ['place', 'lightning', 'storm', 'rain', 'warning', 'flood', 'earthquake', 'clear', 'failed']) assert.match(card, new RegExp(`\\b${id}: "`), id);
 });

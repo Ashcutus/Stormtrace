@@ -312,7 +312,7 @@
             </label>
 
             <label class="alert-row native-only" id="keepWatchingRow">
-              <span><strong>Keep watching when closed</strong><small>Closing the window leaves alerts and the bar icon running. Exit stops everything.</small></span>
+              <span><strong>Keep watching when closed</strong><small>Alerts and the bar icon carry on after you close the window, using much less memory. Needs your location. Exit stops everything.</small></span>
               <span class="switch">
                 <input id="keepWatchingToggle" type="checkbox" role="switch" />
                 <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -697,6 +697,9 @@
     <script src="/core/geometry.js"></script>
     <script src="/core/history.js"></script>
     <script src="/core/lightning.js"></script>
+    <script src="/core/lightning-feed.js"></script>
+    <script src="/core/hazard-alerts.js"></script>
+    <script src="/core/watch.js"></script>
     <script src="/core/xml.js"></script>
     <script src="/core/cap.js"></script>
     <script src="/core/warning-regions.js"></script>
@@ -720,6 +723,7 @@
     <script src="/client/lightning-feed.js"></script>
     <script src="/client/map-hazards.js"></script>
     <script src="/client/hazard-alerts.js"></script>
+    <script src="/client/watch.js"></script>
     <script src="/app.js" defer></script>
 </body>
 </html>
