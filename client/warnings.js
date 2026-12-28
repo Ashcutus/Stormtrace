@@ -137,7 +137,7 @@
 
   function worldBatch(id, result) {
     const source = C.getSource(id);
-    const hosts = { "nws-warnings": ["api.weather.gov", "www.weather.gov"], "eccc-warnings": ["weather.gc.ca", "www.weather.gc.ca"],
+    const hosts = { "nws-warnings": ["forecast.weather.gov", "www.weather.gov"], "eccc-warnings": ["weather.gc.ca", "www.weather.gc.ca"],
       "meteoalarm-warnings": ["meteoalarm.org", "www.meteoalarm.org"] };
     const malformed = () => new C.ProviderError("malformed", id, "local_response");
     if (result?.configured !== true || !result.health || !Array.isArray(result.records) ||

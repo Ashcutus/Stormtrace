@@ -124,9 +124,6 @@
       badge.style.color = '#000';
       popupSizes(head);
       UI.text(n, 'h3', p.event, 'flood-map-title');
-      const close = UI.text(n, 'button', 'Close', 'mini-button world-warning-close');
-      close.type = 'button';
-      close.addEventListener('click', () => map.closePopup());
       W.sourceLink(n, 'Read the official warning', p.url, 'flood-map-link');
       UI.text(n, 'p', source.attribution, 'flood-map-attribution');
       if (source.delayNotice) W.sourceLink(n, 'MeteoAlarm website', source.homepage, 'flood-map-link');
@@ -150,7 +147,7 @@
         className: 'hazard-popup flood-map-popup warning-area-popup world-warning-popup', overControls: false,
         autoPanPaddingTopLeft: [56,12], autoPanPaddingBottomRight: [16,24], ...sizeOptions()
       })).setLatLng(point || geo.getBounds().getCenter()).setContent(worldPopup(r)).openOn(map);
-      worldPopupLayer.getElement()?.querySelector('.world-warning-close')?.focus({ preventScroll: true });
+      worldPopupLayer.getElement()?.querySelector('.leaflet-popup-close-button')?.focus({ preventScroll: true });
     }
 
     function renderWorld() {

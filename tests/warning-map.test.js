@@ -207,7 +207,7 @@ test('international map uses a shared canvas for many areas and creates details 
     r.provider = r.provenance.provider = 'nws-warnings';
     r.sourceAuthority = r.provenance.sourceAuthority = 'US National Weather Service';
     Object.assign(r.domainPayload, { event: 'Flood Warning', headline: 'Flood Warning', area: 'Washington', status: 'ISSUED',
-      authority: 'US National Weather Service', mode: 'bulletin', major: true, url: 'https://api.weather.gov/alerts/example' });
+      authority: 'US National Weather Service', mode: 'bulletin', major: true, url: 'https://forecast.weather.gov/wwamap/wwatxtget.php?cwa=STO&wwa=blizzard+warning' });
     return r;
   });
   const old = { document: globalThis.document, fetch: globalThis.fetch, L: globalThis.L, StormtracePlatform: globalThis.StormtracePlatform };

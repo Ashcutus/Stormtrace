@@ -70,6 +70,11 @@ test('NWS joins all areas by CAP ID and still lists warnings with no match', () 
   assert.equal(result.records.find(r => r.id === removed).geometry, null);
   const fallback = alerts.features.find(f => f.properties.ends === null).properties;
   assert.equal(result.records.find(r => r.id === fallback.id).validTo, Date.parse(fallback.expires));
+  // Each links to the issuing office's readable page for that type; without an office code, to the service's own site.
+  const link = (list) => normalize('nws-warnings', [list, areas]).records.map((r) => r.domainPayload.url);
+  assert.ok(link(alerts).includes('https://forecast.weather.gov/wwamap/wwatxtget.php?cwa=LWX&wwa=flood+warning'));
+  const bare = structuredClone(alerts); for (const f of bare.features) f.properties.parameters = { AWIPSidentifier: ['FLW<b>'] };
+  assert.ok(link(bare).every((url) => /^https:\/\/www\.weather\.gov\//.test(url)));
   assert.throws(() => normalize('nws-warnings', [alerts, { ...areas, exceededTransferLimit: true }]));
 });
 

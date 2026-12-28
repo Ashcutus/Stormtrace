@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, build_opener
 import xml.etree.ElementTree as ET
 import zlib
@@ -438,7 +438,9 @@ def normalize_nws(raw, fetched):
         native = {k: string(p.get(k), True) for k in ('severity', 'certainty', 'urgency')}
         native['significance'] = group['sig']
         issued = instant(p['sent'])
-        link = official_link(p.get('@id') or row.get('id'), ('api.weather.gov',), SOURCES['nws-warnings']['homepage'])
+        # The office's own page for this type of warning. The alert's address in the feed is data, not a page to read.
+        office = re.fullmatch(r'[A-Z0-9]{3}([A-Z]{3})', str((((p.get('parameters') or {}).get('AWIPSidentifier') or [''])[0])))
+        link = 'https://forecast.weather.gov/wwamap/wwatxtget.php?' + urlencode({'cwa': office[1], 'wwa': title.strip().lower()}) if office else SOURCES['nws-warnings']['homepage']
         geometry = multi(group['shapes'])
         r = warning('nws-warnings', id, fetched, issued, instant(p.get('onset') or p.get('effective')) or issued,
                     instant(p.get('ends') or p['expires']), title=title, badge=badge, area=wording(p['areaDesc']),

@@ -815,7 +815,7 @@ dialog > .hazard-dialog-card { width: 100%; height: 100%; max-height: none; padd
 .warning-region-label select { max-width: min(100%, 220px); color: var(--text); background: var(--surface); border: 1px solid var(--rule); padding: 4px 6px; font: inherit; }
 .warning-region-label select:focus-visible, .world-warning-card summary:focus-visible, .world-warning-popup button:focus-visible,
 #warningMapWorldLevels button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-.world-warning-card { border-left-color: var(--world-warning-colour, var(--rule)); overflow-wrap: anywhere; }
+.world-warning-card { --warning-colour: var(--world-warning-colour, var(--rule)); border-left-color: var(--world-warning-colour, var(--rule)); overflow-wrap: anywhere; }
 .world-warning-card .warning-badge { background: var(--world-warning-colour); color: #000; }
 .world-warning-card .warning-text { white-space: pre-wrap; }
 .world-warning-note { font-size: var(--font-xs); line-height: 1.45; }
