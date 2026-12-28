@@ -1,13 +1,20 @@
 import C from '../core/index.js';
-export const PUBLIC_HAZARD_IDS = ['nhc', 'usgs-volcano', 'gvp', 'noaa-tsunami', 'swpc', 'metoffice-warnings-rss', 'metoffice-warnings-esri'];
+export const PUBLIC_HAZARD_IDS = ['nhc', 'usgs-volcano', 'gvp', 'noaa-tsunami', 'swpc', 'metoffice-warnings-rss', 'metoffice-warnings-esri', 'nws-warnings', 'eccc-warnings', ...C.meteoalarmIds];
 const clone = (v) => JSON.parse(JSON.stringify(v));
 export function validateHazards(id, result) {
-  if (!PUBLIC_HAZARD_IDS.includes(id) || !Array.isArray(result?.records) || !Array.isArray(result?.observations) || result.records.length > 2000 || result.observations.length > 2000) throw new C.ProviderError('malformed', id, 'local_response');
-  if (new Set(result.records.map((r) => r?.id)).size !== result.records.length) throw new C.ProviderError('malformed', id, 'local_response');
+  const limit = id?.startsWith?.('meteoalarm-') ? 3000 : 2000;
+  const malformed = () => new C.ProviderError('malformed', id, 'local_response');
+  if (!PUBLIC_HAZARD_IDS.includes(id) || !Array.isArray(result?.records) || !Array.isArray(result?.observations) || result.records.length > limit || result.observations.length > limit) throw malformed();
+  if (new Set(result.records.map((r) => r?.id)).size !== result.records.length) throw malformed();
+  const source = C.getSource(id), world = C.WARNING_REGIONS.some(r => r.id === id && r.group !== 'uk');
   for (const r of [...result.records, ...result.observations]) {
-    C.event(r);
+    try { C.event(r); } catch { throw malformed(); }
     const p = r.domainPayload;
-    if (r.provider !== id || r.kind !== C.getSource(id).categories[0] || !['title','badge','body','instruction','url','mode'].every((k) => typeof p[k] === 'string') || !Array.isArray(p.details) || !p.details.every((v) => typeof v === 'string')) throw new C.ProviderError('malformed', id, 'local_response');
+    if (r.provider !== source.id || r.kind !== source.categories[0] || !['title','badge','body','instruction','url','mode'].every((k) => typeof p[k] === 'string') || !Array.isArray(p.details) || !p.details.every((v) => typeof v === 'string')) throw malformed();
+    if (world && (!['event','headline','area','authority'].every(k => typeof p[k] === 'string') ||
+        p.status !== 'ISSUED' || p.mode !== 'bulletin' || typeof p.major !== 'boolean' ||
+        ![r.observedAt,r.validFrom,r.validTo].every(Number.isFinite) ||
+        r.geometry && !['Polygon','MultiPolygon'].includes(r.geometry.type))) throw malformed();
   }
   return result;
 }

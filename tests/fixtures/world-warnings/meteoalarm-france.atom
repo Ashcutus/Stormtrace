@@ -1,0 +1,317 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+  <link type="application/atom+xml" rel="self" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-france"/>
+  <link type="text/html" rel="alternate" href="https://meteoalarm.org"/>
+  <rights>Copyright © 2026 MeteoAlarm.Org. Licensed under terms equivalent to CC BY 4.0, with additional requirements for redistributing outlined in our Terms and Conditions.</rights>
+  <generator>MeteoAlarm Producer Server</generator>
+  <logo>https://feeds.meteoalarm.org/images/logo.svg</logo>
+  <author>
+    <name>meteoalarm.org</name>
+    <uri>https://meteoalarm.org</uri>
+    <email>meteoalarm@geosphere.at</email>
+  </author>
+  <id>tag:meteoalarm.org,2021-02-19:FR</id>
+  <title>MeteoAlarm - Alerting Europe for Extreme Weather</title>
+  <updated>2026-12-28T19:05:34.997306Z</updated>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR826</value>
+    </cap:geocode>
+    <link title="Vaucluse" href="https://meteoalarm.org?geocode=EMMA_ID:FR030" hreflang="en"/>
+    <cap:areaDesc>Vaucluse</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-28T15:00:20+00:00</cap:sent>
+    <cap:expires>2026-12-29T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T23:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-28T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261228160020.216021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/4ded1172-f03a-4e40-8049-cfa3612811af"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:00:20Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/4ded1172-f03a-4e40-8049-cfa3612811af?index_info=1&amp;index_area=1&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Vaucluse</title>
+    <updated>2026-12-28T15:00:20Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR824</value>
+    </cap:geocode>
+    <link title="Bouches-du-Rhône" href="https://meteoalarm.org?geocode=EMMA_ID:FR027" hreflang="en"/>
+    <cap:areaDesc>Bouches-du-Rhône</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-28T15:00:20+00:00</cap:sent>
+    <cap:expires>2026-12-29T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T23:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-28T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261228160020.216021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/4ded1172-f03a-4e40-8049-cfa3612811af"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:00:20Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/4ded1172-f03a-4e40-8049-cfa3612811af?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Bouches-du-Rhône</title>
+    <updated>2026-12-28T15:00:20Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR826</value>
+    </cap:geocode>
+    <link title="Vaucluse" href="https://meteoalarm.org?geocode=EMMA_ID:FR030" hreflang="en"/>
+    <cap:areaDesc>Vaucluse</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-28T15:00:17+00:00</cap:sent>
+    <cap:expires>2026-12-28T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-28T15:00:07+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261228160017.984021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:00:17Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af?index_info=1&amp;index_area=3&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Vaucluse</title>
+    <updated>2026-12-28T15:00:17Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR824</value>
+    </cap:geocode>
+    <link title="Bouches-du-Rhône" href="https://meteoalarm.org?geocode=EMMA_ID:FR027" hreflang="en"/>
+    <cap:areaDesc>Bouches-du-Rhône</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-28T15:00:17+00:00</cap:sent>
+    <cap:expires>2026-12-28T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-28T15:00:07+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261228160017.984021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:00:17Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af?index_info=1&amp;index_area=2&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Bouches-du-Rhône</title>
+    <updated>2026-12-28T15:00:17Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR811</value>
+    </cap:geocode>
+    <link title="Aude" href="https://meteoalarm.org?geocode=EMMA_ID:FR007" hreflang="en"/>
+    <cap:areaDesc>Aude</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-28T15:00:17+00:00</cap:sent>
+    <cap:expires>2026-12-28T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-28T15:00:07+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261228160017.984021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:00:17Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af?index_info=1&amp;index_area=1&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Aude</title>
+    <updated>2026-12-28T15:00:17Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR815</value>
+    </cap:geocode>
+    <link title="Pyrénées-Orientales" href="https://meteoalarm.org?geocode=EMMA_ID:FR006" hreflang="en"/>
+    <cap:areaDesc>Pyrénées-Orientales</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-28T15:00:17+00:00</cap:sent>
+    <cap:expires>2026-12-28T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-28T15:00:07+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261228160017.984021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:00:17Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/a4e55947-2bc1-41d4-a6d1-57a5c35b20af?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Pyrénées-Orientales</title>
+    <updated>2026-12-28T15:00:17Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR824</value>
+    </cap:geocode>
+    <link title="Bouches-du-Rhône" href="https://meteoalarm.org?geocode=EMMA_ID:FR027" hreflang="en"/>
+    <cap:areaDesc>Bouches-du-Rhône</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-27T15:00:28+00:00</cap:sent>
+    <cap:expires>2026-12-27T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-27T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-27T15:00:20+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261227160028.536021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-27T15:00:28Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa?index_info=1&amp;index_area=3&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Bouches-du-Rhône</title>
+    <updated>2026-12-27T15:00:28Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR825</value>
+    </cap:geocode>
+    <link title="Var" href="https://meteoalarm.org?geocode=EMMA_ID:FR028" hreflang="en"/>
+    <cap:areaDesc>Var</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-27T15:00:28+00:00</cap:sent>
+    <cap:expires>2026-12-27T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-27T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-27T15:00:20+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261227160028.536021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-27T15:00:28Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa?index_info=1&amp;index_area=2&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Var</title>
+    <updated>2026-12-27T15:00:28Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR822</value>
+    </cap:geocode>
+    <link title="Hautes Alpes" href="https://meteoalarm.org?geocode=EMMA_ID:FR033" hreflang="en"/>
+    <cap:areaDesc>Hautes Alpes</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-27T15:00:28+00:00</cap:sent>
+    <cap:expires>2026-12-27T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-27T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-27T15:00:20+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261227160028.536021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-27T15:00:28Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa?index_info=1&amp;index_area=1&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Hautes Alpes</title>
+    <updated>2026-12-27T15:00:28Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR821</value>
+    </cap:geocode>
+    <link title="Alpes-de-Haute-Provence" href="https://meteoalarm.org?geocode=EMMA_ID:FR032" hreflang="en"/>
+    <cap:areaDesc>Alpes-de-Haute-Provence</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-27T15:00:28+00:00</cap:sent>
+    <cap:expires>2026-12-27T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-27T15:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-27T15:00:20+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261227160028.536021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-27T15:00:28Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/0058d431-a02a-49ce-9ed8-7c2fedd288aa?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for France - Alpes-de-Haute-Provence</title>
+    <updated>2026-12-27T15:00:28Z</updated>
+  </entry>
+</feed>

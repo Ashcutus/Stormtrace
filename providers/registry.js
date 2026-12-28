@@ -175,6 +175,95 @@
   // BEGIN PROVIDER SOURCES JSON
   const providerSources = [
     {
+      "id": "nws-warnings",
+      "name": "National Weather Service warnings",
+      "authority": "US National Weather Service",
+      "categories": [
+        "warning"
+      ],
+      "coverage": "United States and territories",
+      "homepage": "https://www.weather.gov/",
+      "attribution": "US National Weather Service",
+      "licence": {
+        "classification": "PUBLIC_GOVERNMENT",
+        "termsUrl": "https://www.weather.gov/disclaimer",
+        "notes": "US public domain. Keep alert wording unchanged. No implied endorsement."
+      },
+      "authentication": "none",
+      "expectedUpdateInterval": 120000,
+      "historicalData": false,
+      "commercialUse": "permitted_subject_to_terms",
+      "status": "active",
+      "summary": "US warning areas may be unavailable for some alerts.",
+      "colours": {
+        "WARNING": "#ff927d",
+        "WATCH": "#ffe082",
+        "ADVISORY": "#8ce0ff",
+        "STATEMENT": "#d4d8df"
+      },
+      "description": "Active US weather alerts with joined warning areas",
+      "notes": "Anonymous alerts and ArcGIS areas joined by CAP ID. Text is preserved and alerts without a matching area remain available."
+    },
+    {
+      "id": "eccc-warnings",
+      "name": "Canadian weather alerts",
+      "authority": "Environment and Climate Change Canada",
+      "categories": [
+        "warning"
+      ],
+      "coverage": "Canada",
+      "homepage": "https://weather.gc.ca/warnings/index_e.html",
+      "attribution": "Data Source: Environment and Climate Change Canada",
+      "licence": {
+        "classification": "OPEN_DATA",
+        "termsUrl": "https://eccc-msc.github.io/open-data/en/licence/",
+        "notes": "Keep alert content and intent unchanged."
+      },
+      "authentication": "none",
+      "expectedUpdateInterval": 240000,
+      "historicalData": false,
+      "commercialUse": "permitted_subject_to_terms",
+      "status": "active",
+      "summary": "Canadian alerts are issued for individual regions.",
+      "colours": {
+        "YELLOW": "#ffde00",
+        "ORANGE": "#ff9b00",
+        "RED": "#e62626"
+      },
+      "description": "Current Canadian weather alerts by warning region",
+      "notes": "Anonymous MSC GeoMet alerts in English. Incomplete responses are rejected. Ended alerts are omitted."
+    },
+    {
+      "id": "meteoalarm-warnings",
+      "name": "MeteoAlarm warnings",
+      "authority": "EUMETNET",
+      "categories": [
+        "warning"
+      ],
+      "coverage": "Participating countries outside the United Kingdom",
+      "homepage": "https://meteoalarm.org",
+      "attribution": "EUMETNET – MeteoAlarm",
+      "licence": {
+        "classification": "OPEN_DATA",
+        "termsUrl": "https://meteoalarm.org/en/terms-and-conditions",
+        "notes": "Alert feeds require attribution, source issue times and the prescribed delay notice. Separate geocode geometry terms apply."
+      },
+      "authentication": "none",
+      "expectedUpdateInterval": 240000,
+      "historicalData": false,
+      "commercialUse": "permitted_subject_to_terms",
+      "status": "active",
+      "summary": "Some warnings may have no area on the map.",
+      "delayNotice": "Time delays between this website and the www.meteoalarm.org website are possible. For the most up-to-date awareness information as published by the participating National Meteorological and Hydrological Services, please refer to www.meteoalarm.org.",
+      "colours": {
+        "YELLOW": "#ffda22",
+        "ORANGE": "#ff9300",
+        "RED": "#ff0000"
+      },
+      "description": "Weather warnings from participating MeteoAlarm countries",
+      "notes": "Legacy Atom feeds are retrieved by country. Local geocode boundaries have separate terms and are cached outside the application repository."
+    },
+    {
       "id": "ea-floods",
       "name": "England flood warnings",
       "authority": "Environment Agency",
@@ -234,6 +323,7 @@
     source("noaa-radar", "US radar reflectivity and precipitation type", "NOAA / National Weather Service", ["radar"], "CONUS, Alaska, Hawaii, Caribbean and Guam regional displays; radar-dependent", "https://opengeo.ncep.noaa.gov/geoserver/www/index.html", "PUBLIC_GOVERNMENT", { status: "active_optional", authentication: "none", expectedUpdateInterval: 120000, historicalData: false, commercialUse: "permitted_subject_to_terms", attribution: "Radar: NOAA / National Weather Service · MRMS · WMS display crop; no NOAA endorsement", licence: { classification: "PUBLIC_GOVERNMENT", termsUrl: "https://www.weather.gov/disclaimer", notes: "Public NOAA observations and WMS imagery. Retain attribution and identify transformed imagery; no endorsement or availability guarantee." }, notes: "Quality-controlled base reflectivity (dBZ), not rainfall rate; and the MRMS PrecipFlag precipitation-type display (rain types, snow, hail; no sleet or freezing-rain category; model-assisted classification). Uses source time dimensions and source-generated legend; no local scientific decoder required. Regional bounds are display crops, not guarantees of coverage." }),
     source("eccc-radar", "Canadian radar rain and snowfall rates and precipitation type", "Environment and Climate Change Canada", ["radar"], "Canada display crop of the North American composite; radar-dependent", "https://eccc-msc.github.io/open-data/msc-data/obs_radar/readme_radar_geomet_en/", "OPEN_DATA", { status: "active_optional", authentication: "none", expectedUpdateInterval: 600000, historicalData: false, commercialUse: "permitted_subject_to_terms", attribution: "Radar: Environment and Climate Change Canada · MSC GeoMet · WMS display crop; no endorsement", licence: { classification: "OPEN_DATA", termsUrl: "https://eccc-msc.github.io/open-data/licence/readme_en/", notes: "ECCC Data Servers End-use Licence: royalty-free use, adaptation and redistribution with source attribution; no implied endorsement." }, notes: "MSC GeoMet WMS North American 1 km composite (Canadian and US radars): RADAR_1KM_RRAI rain rate (mm/h), RADAR_1KM_RSNO snowfall rate (cm/h) and Radar_1km_SfcPrecipType surface precipitation type (dual-polarisation particle classification with HRDPS model surface temperature; rain, snow, mixed rain/snow, hail/rain and freezing rain by intensity), 6-minute frames over the past 3 hours; publication observed about 4–11 minutes after observation, so freshness allows 10 minutes. The rate layers are radar estimates, not a type classification. Each frame's RADAR_COVERAGE_*.INV mask is a separate image so missing coverage is shown apart from no precipitation. Uses source time dimensions and source-generated legends; no local scientific decoder required." }),
     source("metoffice-warnings", "Met Office Weather Warnings", "Met Office", ["warning"], "UK", "https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings", "AUTH_REQUIRED_FREE", { status: "active_optional", authentication: "server_api_key", expectedUpdateInterval: 60000, historicalData: false, commercialUse: "permitted_subject_to_terms", attribution: "Met Office Weather Warnings · Powered by Met Office data", licence: { classification: "AUTH_REQUIRED_FREE", termsUrl: "https://datahub.metoffice.gov.uk/support/faqs", notes: "DataHub subscription/terms and NSWWS style guide apply. Atom/GeoJSON v1.1; no upstream archive. Polling once per minute is recommended." }, notes: "Opt-in, server-side DataHub key. Feed change timestamps are not periodic measurements; freshness uses last successful polling." }),
+    ...["nws-warnings", "eccc-warnings", "meteoalarm-warnings"].map(providerSource),
     providerSource("ea-floods"),
     source("nrw-floods", "Wales flood warnings", "Natural Resources Wales", ["warning"], "Wales", "https://flood-warning.naturalresources.wales/", "AUTH_REQUIRED_FREE", { authentication: "server_api_key", historicalData: false, attribution: "Contains Natural Resources Wales information © Natural Resources Wales and Database Right. All rights Reserved.", licence: { classification: "AUTH_REQUIRED_FREE", termsUrl: "https://api-portal.naturalresources.wales/", notes: "NRW portal lists OGL reuse; supported v3 API requires a subscription key." }, notes: "Live integration is unavailable without NRW API access. Check the official Wales service for current warnings." }),
     source("sepa-floods", "Scotland flood warnings", "Scottish Environment Protection Agency", ["warning"], "Scotland", "https://floodline.sepa.org.uk/live-flood-information/", "PUBLIC_GOVERNMENT", { authentication: "access_by_request", historicalData: "verify_before_implementation", notes: "Live integration is unavailable: SEPA Floodline API access and endpoint-specific terms must be verified. Check the official Scotland service for current warnings." }),
@@ -257,7 +347,13 @@
   };
   function freeze(v) { if (v && typeof v === "object") { Object.values(v).forEach(freeze); Object.freeze(v); } return v; }
   const sourceRegistry = freeze(Object.fromEntries(sources.map((s) => [s.id, summaries[s.id] ? { ...s, summary: summaries[s.id] } : s])));
-  function getSource(id) { if (!Object.hasOwn(sourceRegistry, id)) throw new C.ProviderError("configuration", String(id), "registry"); return sourceRegistry[id]; }
+  const meteoalarmIds = new Set((C.WARNING_REGIONS || []).filter((r) => r.group === "europe").map((r) => r.id));
+  const warningProviderId = (id) => meteoalarmIds.has(id) ? "meteoalarm-warnings" : id;
+  function getSource(id) {
+    const canonical = warningProviderId(id);
+    if (!Object.hasOwn(sourceRegistry, canonical)) throw new C.ProviderError("configuration", String(id), "registry");
+    return sourceRegistry[canonical];
+  }
   class ProviderRegistry {
     constructor() { this.implementations = new Map(); }
     register(provider) {
@@ -273,5 +369,5 @@
   function radarProviderId(source) { return /^noaa-/.test(source) ? "noaa-radar" : /^eccc-/.test(source) ? "eccc-radar" : String(source); }
   // These providers render through the source's WMS, including its legend image; no local decoder.
   function radarUsesWms(id) { return id === "noaa-radar" || id === "eccc-radar"; }
-  Object.assign(C, { sourceRegistry, getSource, ProviderRegistry, radarProviderId, radarUsesWms });
+  Object.assign(C, { sourceRegistry, getSource, ProviderRegistry, radarProviderId, radarUsesWms, meteoalarmIds, warningProviderId });
 })();

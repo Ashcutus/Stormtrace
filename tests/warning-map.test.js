@@ -188,3 +188,77 @@ test('warning validity leads with whether it is in force and the period in UK lo
   assert.equal(UI.validity(new Element(), null, to).children[0].textContent, 'Validity period not supplied', 'missing source times are never invented');
   for (const file of ['client/warnings.js', 'client/warning-map.js']) assert.match(readFileSync(file, 'utf8'), /UI\.validity\(/, file);
 });
+
+test('US warning geometry stays local when crossing the date line on the display map', () => {
+  const { displayGeometry } = globalThis.StormtraceWarningMap;
+  const source = square(179, 51, -179, 52);
+  const shown = displayGeometry(source, 'us');
+  assert.deepEqual(shown.coordinates[0].map(p => p[0]), [-181, -179, -179, -181, -181]);
+  assert.equal(source.coordinates[0][0][0], 179);
+  assert.equal(displayGeometry(source, 'europe'), source);
+});
+
+test('international map uses a shared canvas for many areas and creates details only on selection', async t => {
+  const elements = {}, get = id => elements[id] ||= new Element();
+  const now = Date.now();
+  const shape = square(-77, 38, -76, 39);
+  const records = Array.from({ length: 151 }, (_, index) => {
+    const r = warning(String(index), 'WARNING', shape);
+    r.provider = r.provenance.provider = 'nws-warnings';
+    r.sourceAuthority = r.provenance.sourceAuthority = 'US National Weather Service';
+    Object.assign(r.domainPayload, { event: 'Flood Warning', headline: 'Flood Warning', area: 'Washington', status: 'ISSUED',
+      authority: 'US National Weather Service', mode: 'bulletin', major: true, url: 'https://api.weather.gov/alerts/example' });
+    return r;
+  });
+  const old = { document: globalThis.document, fetch: globalThis.fetch, L: globalThis.L, StormtracePlatform: globalThis.StormtracePlatform };
+  t.after(() => { get('warningMapDialog').close(); Object.assign(globalThis, old); });
+  globalThis.document = { hidden: false, getElementById: get, createElement: tag => new Element(tag), addEventListener() {} };
+  globalThis.StormtracePlatform = { settingsStorage: { getItem: key => key === 'stormtrace:warning-region' ? 'nws-warnings' : null } };
+  const urls = [];
+  globalThis.fetch = async function (url) {
+    assert.equal(this, globalThis);
+    urls.push(url);
+    return { ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(120000),
+      available: true, lastSuccessfulFetch: now } }) };
+  };
+  let popupCount = 0, popupNode;
+  const areas = [], canvas = {}, fit = [];
+  const map = { setView() { return this; }, attributionControl: { setPrefix() {} },
+    fitBounds(bounds) { fit.push(bounds); }, invalidateSize() {}, closePopup() {}, on() { return this; } };
+  globalThis.L = {
+    map: () => map,
+    tileLayer: () => ({ addTo() {} }),
+    layerGroup: () => ({ addTo() { return this; }, addLayer() {}, clearLayers() { areas.length = 0; } }),
+    canvas: () => canvas,
+    geoJSON(geometry, options) {
+      const geo = { options, events: {}, setStyle() {}, bringToFront() {},
+        getBounds: () => ({ getCenter: () => [38.5, -76.5] }), on(event, fn) { this.events[event] = fn; return this; } };
+      areas.push(geo);
+      return geo;
+    },
+    popup() {
+      popupCount++;
+      return { setLatLng() { return this; }, setContent(node) { popupNode = node; return this; },
+        openOn() { return this; }, getElement() { return null; } };
+    }
+  };
+  globalThis.StormtraceWarningMap.mount();
+  get('warningMapButton').fire('click');
+  await globalThis.StormtraceWarnings.worldController('nws-warnings').inflight;
+  assert.equal(get('warningMapRegion').value, 'nws-warnings');
+  assert.match(get('warningMapWorldNote').textContent, /Stormtrace sets the colours/);
+  assert.equal(fit.length, 1);
+  assert.equal(areas.length, 151);
+  assert.ok(areas.every(area => area.options.renderer === canvas));
+  assert.equal(popupCount, 0);
+  get('warningMapList').children[0].fire('click');
+  assert.equal(popupCount, 1);
+  assert.ok(popupNode.children.some(node => node.textContent === 'Flood Warning'));
+  assert.ok(popupNode.children.some(node => node.textContent.includes('US National Weather Service')));
+  assert.deepEqual(urls, ['/api/hazards?source=nws-warnings']);
+  get('warningMapDialog').close();
+  globalThis.L = null;
+  globalThis.StormtraceWarningMap.mount({ demo: true });
+  get('warningMapButton').fire('click');
+  assert.deepEqual(urls, ['/api/hazards?source=nws-warnings']);
+});

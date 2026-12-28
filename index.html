@@ -364,16 +364,19 @@
           <div class="dialog-title-row"><h2 id="warningsTitle">Weather warnings</h2><form method="dialog"><button class="mini-button" value="close">Close</button></form></div>
           <div class="dialog-controls">
             <div class="dialog-actions-row">
+              <label class="warning-region-label">Country or region <select id="warningRegion"></select></label>
               <button type="button" class="mini-button" id="warningRefresh">Refresh</button>
               <button type="button" class="mini-button" id="warningMapButton">Warning map</button>
               <button type="button" class="mini-button" id="warningHistory">Saved history</button>
             </div>
           </div>
           <p id="warningStatus" role="status" aria-live="polite">Not checked yet.</p>
-          <div class="dialog-source"><p id="warningAttribution" class="dialog-attribution"></p><p class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://github.com/Ashcutus/Stormtrace/blob/main/docs/warnings.md#setup" target="_blank" rel="noopener noreferrer">Set up full warning details</a></p></div>
+          <div class="dialog-source"><p id="warningAttribution" class="dialog-attribution"></p><p id="warningUkLinks" class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://github.com/Ashcutus/Stormtrace/blob/main/docs/warnings.md#setup" target="_blank" rel="noopener noreferrer">Set up full warning details</a></p><p id="warningWorldLinks" class="dialog-links" hidden></p></div>
         </header>
         <div class="hazard-dialog-content" tabindex="0" role="region" aria-label="Warnings and saved history">
           <p class="history-notes" id="warningStorageStatus" hidden></p>
+          <p id="warningWorldHistory" class="world-warning-note" hidden>Warnings for this region are not saved on this device.</p>
+          <p id="warningWorldDelay" class="world-warning-note" hidden></p>
           <div id="warningList"></div>
           <div id="warningArchive"></div>
         </div>
@@ -386,25 +389,28 @@
           <div class="dialog-title-row"><h2 id="warningMapTitle">Weather warning map</h2><form method="dialog"><button value="close" class="mini-button">Close</button></form></div>
           <div class="dialog-controls">
             <div class="dialog-actions-row">
+              <label class="warning-region-label">Country or region <select id="warningMapRegion"></select></label>
               <button id="warningMapBack" type="button" class="mini-button">Back to warnings list</button>
               <button id="warningMapRefresh" type="button" class="mini-button">Refresh</button>
             </div>
           </div>
           <p id="warningMapStatus" role="status">Not checked yet.</p>
-          <div class="dialog-source"><p id="warningMapAttribution" class="dialog-attribution"></p><p class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://www.metoffice.gov.uk/api/assets/file/NSWWSOpenLicencepdf?prefix=assets" target="_blank" rel="noopener noreferrer">Source licence</a></p></div>
+          <div class="dialog-source"><p id="warningMapAttribution" class="dialog-attribution"></p><p id="warningMapSourceLinks" class="dialog-links"><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener noreferrer">Met Office warnings ↗</a> · <a href="https://www.metoffice.gov.uk/api/assets/file/NSWWSOpenLicencepdf?prefix=assets" target="_blank" rel="noopener noreferrer">Source licence</a></p></div>
         </header>
         <div class="hazard-dialog-content warning-map-content" tabindex="0" role="region" aria-label="Warning map and source guidance">
-          <div id="warningAreaMap" aria-label="Dedicated UK weather warning areas"></div>
+          <div id="warningAreaMap" aria-label="Weather warning areas"></div>
           <aside class="warning-map-side" tabindex="0" aria-label="Warning areas and guidance">
-          <div class="severity-key" role="group" aria-label="Show Met Office severity levels">
+          <div id="warningMapUkLevels" class="severity-key" role="group" aria-label="Show Met Office severity levels">
             <button type="button" class="severity-chip" data-level="YELLOW" aria-pressed="true">Yellow</button>
             <button type="button" class="severity-chip" data-level="AMBER" aria-pressed="true">Amber</button>
             <button type="button" class="severity-chip" data-level="RED" aria-pressed="true">Red</button>
             <span>Met Office severity. Select a level to show or hide its areas. Select an area or a button below for warning text and validity.</span>
           </div>
+          <div id="warningMapWorldLevels" class="severity-key" role="group" aria-label="Show warning levels" hidden></div>
+          <p id="warningMapWorldNote" hidden></p>
           <div id="warningMapList" aria-label="Select a warning area"></div>
-          <p>Future warnings are included; land outside UK coverage is not assessed. No other meteorological overlays are shown.</p>
-          <p>Time delays between this website and the metoffice.gov.uk domain are possible. For the most up-to-date awareness information as published by the Met Office, please refer to <a href="https://www.metoffice.gov.uk/" target="_blank" rel="noopener noreferrer">https://www.metoffice.gov.uk/</a></p>
+          <p data-warning-map-uk>Future warnings are included; land outside UK coverage is not assessed. No other meteorological overlays are shown.</p>
+          <p data-warning-map-uk>Time delays between this website and the metoffice.gov.uk domain are possible. For the most up-to-date awareness information as published by the Met Office, please refer to <a href="https://www.metoffice.gov.uk/" target="_blank" rel="noopener noreferrer">https://www.metoffice.gov.uk/</a></p>
           </aside>
         </div>
       </section>
@@ -693,6 +699,7 @@
     <script src="/core/lightning.js"></script>
     <script src="/core/xml.js"></script>
     <script src="/core/cap.js"></script>
+    <script src="/core/warning-regions.js"></script>
     <script src="/providers/registry.js"></script>
     <script src="/providers/lightning.js"></script>
     <script src="/vendor/jsfive/hdf5.js"></script>
