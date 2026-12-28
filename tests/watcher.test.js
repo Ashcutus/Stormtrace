@@ -23,7 +23,7 @@ function rig({ hazards = {} } = {}) {
   const setTimer = (callback, delay) => { timers.set(timerId += 1, { callback, at: now + delay }); return timerId; }, clearTimer = (id) => timers.delete(id);
   const provider = (id) => ({ id, satellite: C.LIGHTNING_SATELLITES.find((item) => item.id === id), interval: 20000, next: [], polls: 0, restarts: 0, restart() { this.restarts += 1; }, async poll() { this.polls += 1; if (this.fail) throw new Error("offline"); return { since: null, complete: false, ...(this.next.shift() || { records: [] }), health: {} }; } });
   const providers = [provider("goes19"), provider("goes18"), provider("meteosat")];
-  const sources = { warnings: async () => hazards.warnings || [], floods: async () => [], floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return hazards.quakes || []; } };
+  const sources = { warnings: async (id) => ({ records: hazards[id] || (id === "metoffice-warnings-esri" && hazards.warnings) || [] }), floods: async () => [], floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return hazards.quakes || []; } };
   const watcher = new Watcher({ providers, sources, notify: (message) => { shown.push(message); }, now: () => now, setTimer, clearTimer });
   return {
     watcher, providers, shown, timers, now: () => now,
@@ -94,8 +94,8 @@ test("official warnings are announced once and stay new for the window when noti
   on.watcher.release(settings({ place: plymouth, hazardAlerts: { warnings: true }, notified: reply.notified })); await settle(); assert.equal(on.shown.length, 1);
   const off = rig({ hazards: { warnings: [warning] } }); off.watcher.release(settings({ place: plymouth, notifications: false, hazardAlerts: { warnings: true } })); await settle();
   assert.equal(off.shown.length, 0); assert.deepEqual(off.watcher.hold(settings()).notified, []);
-  // The Met Office is not asked about anywhere else, and its silence there means nothing.
-  const abroad = rig({ hazards: { warnings: [warning] } }); abroad.watcher.release(settings({ hazardAlerts: { warnings: true, floods: true } })); await settle();
+  // Where no source covers the place, nothing is asked and nothing is called clear.
+  const abroad = rig({ hazards: { warnings: [warning] } }); abroad.watcher.release(settings({ place: { lat: -10, lon: -50 }, hazardAlerts: { warnings: true, floods: true } })); await settle();
   assert.deepEqual(abroad.watcher.hazards.state.status, { warning: { uncovered: true }, flood: { uncovered: true } }); assert.equal(abroad.shown.length, 0);
   assert.ok(!abroad.watcher.glance().some((line) => line.id === "clear"));
 });
@@ -170,7 +170,7 @@ test("the card says what is nearby, what is not, and what could not be checked",
   const hazards = line({ hazards: [{ kind: "warning", title: "Red weather warning at your location", body: "Met Office" }], hazardStatus: { warning: { checkedAt: now }, flood: { checkedAt: now - 3 * MINUTE }, earthquake: { error: true } } });
   assert.deepEqual(hazards.map((item) => item.title), ["Red weather warning at your location", "No lightning nearby", "No other hazard alerts for you", "Could not check earthquakes"]);
   const status = (hazardStatus) => line({ hazardStatus }).slice(1).map((item) => [item.id, item.title, item.detail]);
-  assert.deepEqual(status({ earthquake: { checkedAt: now }, warning: { checkedAt: now }, flood: { checkedAt: now, unchecked: 12 } }), [["clear", "No hazard alerts for you", "Checked amber and red UK weather warnings and earthquakes just now"], ["failed", "Still checking England flood warnings", "12 areas to go"]]);
+  assert.deepEqual(status({ earthquake: { checkedAt: now }, warning: { checkedAt: now, sources: ["metoffice-warnings-esri"] }, flood: { checkedAt: now, unchecked: 12 } }), [["clear", "No hazard alerts for you", "Checked amber and red weather warnings (Met Office) and earthquakes just now"], ["failed", "Still checking England flood warnings", "12 areas to go"]]);
   assert.deepEqual(status({ warning: { uncovered: true }, flood: { uncovered: true } }).map((item) => item.slice(0, 2)), [["failed", "No weather warnings or flood warnings from Stormtrace here"]]);
   assert.equal(C.lightningAlertText({ lat: home.lat, lon: home.lon, satellite: "goes19", time: now }, 0.4, { place: home, now }).body.split(" · ")[0], "Less than a mile away");
   assert.equal(C.lightningAlertText({ lat: home.lat + 0.2, lon: home.lon, satellite: "goes19", time: now }, 13.8, { place: home, now }).body.split(" · ")[0], "About 14 miles away");

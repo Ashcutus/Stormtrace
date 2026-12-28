@@ -47,7 +47,7 @@ export function createStormtraceServer({ hazardProviders = Object.fromEntries(PU
   watcher ||= new Watcher({
     providers: createLightningProviders({ root: ROOT }), notify: createNotifier({ root: ROOT }),
     sources: {
-      warnings: async (id) => (await hazardProviders[id].current()).records,
+      warnings: (id) => hazardProviders[id].current(),
       floods: async () => (await floodsProvider.current()).records,
       floodArea: async (id) => (await mapOverlays.flood(id)).features.map((feature) => feature.geometry),
       quakes: async () => (await earthquakesProvider.current()).records,

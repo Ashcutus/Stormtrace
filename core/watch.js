@@ -126,7 +126,16 @@
   }
 
   // Named as narrowly as they are checked: a yellow warning, or a flood in Wales, is not looked for.
-  const HAZARD_NAMES = { warning: "amber and red UK weather warnings", flood: "England flood warnings", earthquake: "earthquakes" };
+  const HAZARD_NAMES = { warning: "severe weather warnings", flood: "England flood warnings", earthquake: "earthquakes" };
+  /** Whose warnings were read, for example "Met Office" or "MeteoAlarm Austria, Germany". */
+  function warningAuthorities(ids = []) {
+    const regions = ids.map((id) => C.WARNING_REGIONS.find((region) => region.id === id)).filter(Boolean), europe = regions.filter((region) => region.group === "europe");
+    return [...regions.filter((region) => region.group !== "europe").map((region) => C.getSource(region.id).authority), ...(europe.length ? [`MeteoAlarm ${europe.map((region) => region.name).join(", ")}`] : [])].join(", ");
+  }
+  function hazardName(kind, status) {
+    if (kind !== "warning" || !status.sources) return HAZARD_NAMES[kind];
+    return `${status.sources.every((id) => id.startsWith("metoffice")) ? "amber and red" : "severe"} weather warnings (${warningAuthorities(status.sources)})`;
+  }
   const HAZARD_KINDS = { warning: "weather warnings", flood: "flood warnings" };
   /**
    * The lines of the card under the bar icon. The window writes them while it is open and the background watcher while it is
@@ -150,12 +159,13 @@
     const uncovered = quiet.filter((kind) => hazardStatus[kind].uncovered), failed = quiet.filter((kind) => hazardStatus[kind].error);
     const partly = quiet.filter((kind) => !hazardStatus[kind].error && hazardStatus[kind].unchecked);
     const clear = quiet.filter((kind) => !hazardStatus[kind].error && !hazardStatus[kind].unchecked && hazardStatus[kind].checkedAt);
-    if (clear.length) lines.push({ id: "clear", title: hazards.length ? "No other hazard alerts for you" : "No hazard alerts for you", detail: `Checked ${list(clear.map((kind) => HAZARD_NAMES[kind]))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}`, urgent: false });
-    if (partly.length) lines.push({ id: "failed", title: `Still checking ${list(partly.map((kind) => HAZARD_NAMES[kind]))}`, detail: `${partly.reduce((sum, kind) => sum + hazardStatus[kind].unchecked, 0)} areas to go`, urgent: false });
-    if (failed.length) lines.push({ id: "failed", title: `Could not check ${list(failed.map((kind) => HAZARD_NAMES[kind]))}`, detail: "Stormtrace keeps trying. Check the official source.", urgent: false });
+    const unplaced = hazardStatus.warning?.unplaced;
+    if (clear.length) lines.push({ id: "clear", title: hazards.length ? "No other hazard alerts for you" : "No hazard alerts for you", detail: `Checked ${list(clear.map((kind) => hazardName(kind, hazardStatus[kind])))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}${unplaced ? `. ${unplaced} severe ${unplaced === 1 ? "warning has" : "warnings have"} no usable map area` : ""}`, urgent: false });
+    if (partly.length) lines.push({ id: "failed", title: `Still checking ${list(partly.map((kind) => hazardName(kind, hazardStatus[kind])))}`, detail: `${partly.reduce((sum, kind) => sum + hazardStatus[kind].unchecked, 0)} areas to go`, urgent: false });
+    if (failed.length) lines.push({ id: "failed", title: `Could not check ${list(failed.map((kind) => hazardName(kind, hazardStatus[kind])))}`, detail: "Stormtrace keeps trying. Check the official source.", urgent: false });
     if (uncovered.length) lines.push({ id: "failed", title: `No ${list(uncovered.map((kind) => HAZARD_KINDS[kind]), "or")} from Stormtrace here`, detail: "It has no official source for this place. Check your national weather service.", urgent: false });
     return lines;
   }
 
-  Object.assign(C, { milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, glanceLines });
+  Object.assign(C, { milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
 })();

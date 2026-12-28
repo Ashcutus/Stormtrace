@@ -180,7 +180,7 @@ test('a widespread flood is checked to the end, severe warnings first, and says 
     await next.run();
     assert.equal(asked.length, 160); assert.equal(new Set(asked).size, 160); assert.equal(alerts.state.status.flood.unchecked, 0);
     assert.deepEqual(alerts.state.matches.map((match) => match.id), ['f149']);
-    await timers.find((timer) => timer.delay === 600000).run(); assert.equal(asked.length, 160, 'outlines are kept');
+    await timers.find((timer) => timer.delay === 300000).run(); assert.equal(asked.length, 160, 'outlines are kept');
     alerts.stop();
   } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; delete globalThis.document; }
 });
@@ -197,4 +197,36 @@ test('the bar card shows only what the service says, bounded, and who is watchin
   // Text from the sources must never be drawn as markup.
   assert.equal(card.match(/^\s*Text \{/gm).length, card.match(/textFormat: Text\.PlainText/g).length);
   for (const id of ['place', 'lightning', 'storm', 'rain', 'warning', 'flood', 'earthquake', 'clear', 'failed']) assert.match(card, new RegExp(`\\b${id}: "`), id);
+});
+
+
+const world = (provider, badge, extra = {}, payload = {}) => ({ id: `${provider}:${badge}:${JSON.stringify([extra, payload])}`, provider, displayPriority: 'high', observedAt: now - 60000, validFrom: now - 60000, validTo: now + 3600000, geometry: square(-6, 49, -2, 52), ...extra,
+  domainPayload: { badge, event: 'Winter Storm Warning', authority: 'NWS Upton NY', major: true, ...payload } });
+
+test('severe warnings of other countries match by area, keep the official name, and a reissue is not news', () => {
+  const match = (...records) => A.worldWarningMatches(records, home, now);
+  const [us] = match(world('nws-warnings', 'WARNING', { displayPriority: 'urgent' }));
+  assert.equal(us.title, 'Winter Storm Warning at your location'); assert.match(us.body, /^NWS Upton NY: Winter Storm Warning until \d/); assert.equal(us.rank, 0);
+  const [canada] = match(world('eccc-warnings', 'ORANGE', { validFrom: now + 600000 }, { event: 'snowfall warning', authority: 'Environment and Climate Change Canada' }));
+  assert.equal(canada.title, 'Orange weather warning at your location'); assert.match(canada.body, /^Environment and Climate Change Canada: snowfall warning from .+ until /);
+  const [europe] = match(world('meteoalarm-warnings', 'RED', {}, { event: 'violent storm gusts', authority: 'EUMETNET' }));
+  assert.match(europe.body, /^EUMETNET – MeteoAlarm: violent storm gusts until .+ Issued /); assert.equal(europe.rank, 0);
+  assert.equal(match(world('nws-warnings', 'WATCH', {}, { major: false }), world('nws-warnings', 'WARNING', { validTo: now }), world('nws-warnings', 'WARNING', { geometry: null }), world('nws-warnings', 'WARNING', { geometry: square(0, 51, 1, 52) })).length, 0);
+  const again = match(world('nws-warnings', 'WARNING', { displayPriority: 'urgent', observedAt: now - 1000 }))[0], longer = match(world('nws-warnings', 'WARNING', { validTo: now + 7200000 }))[0];
+  assert.equal(again.key, us.key); assert.notEqual(longer.key, us.key);
+});
+
+test('near a border every source is asked, one failure is said, and warnings without an area are counted', async () => {
+  let place = { lat: 42.35, lon: -83.05 }, fail = ''; const asked = [], told = []; // Detroit, with Canada across the river
+  const here = square(-84, 42, -82, 43), batches = { 'nws-warnings': { records: [world('nws-warnings', 'WARNING', { geometry: here }), world('nws-warnings', 'WARNING', { geometry: here, id: 'twin' }), world('nws-warnings', 'WARNING', { geometry: null, validTo: now + 9000000 })], components: [{ id: 'entries', unreadable: 2, error: { code: 'malformed' } }] }, 'eccc-warnings': { records: [] } };
+  const alerts = C.HazardAlerts.create({ now: () => now, getLocation: () => place, getSettings: () => ({ warnings: true, floods: true }), notify: (match) => { told.push(match.title); return true; }, sources: { warnings: async (id) => { asked.push(id); if (id === fail) throw new Error('offline'); return batches[id]; } } });
+  await alerts.check(); assert.deepEqual(asked, ['nws-warnings', 'eccc-warnings']); assert.equal(told.length, 1, 'two zones of one warning are one alert'); assert.equal(alerts.state.matches.length, 1);
+  assert.deepEqual(alerts.state.status, { warning: { checkedAt: now, error: false, count: 2, sources: asked.slice(0, 2), unplaced: 3 }, flood: { uncovered: true } });
+  const glance = () => C.glanceLines({ place, radiusMiles: 20, now, lightning: { covered: true, state: 'watching', closest: null }, hazards: [], hazardStatus: alerts.state.status }).slice(1);
+  assert.deepEqual(glance().map((line) => line.title), ['No hazard alerts for you', 'No flood warnings from Stormtrace here']);
+  assert.equal(glance()[0].detail, 'Checked severe weather warnings (US National Weather Service, Environment and Climate Change Canada) just now. 3 severe warnings have no usable map area');
+  fail = 'eccc-warnings'; await alerts.check(); assert.equal(alerts.state.status.warning.error, true); assert.equal(alerts.state.matches.length, 1);
+  assert.match(glance()[0].title, /^Could not check severe weather warnings/);
+  place = { lat: -10, lon: -50 }; await alerts.check(); assert.deepEqual(alerts.state.status.warning, { uncovered: true }); assert.equal(alerts.state.matches.length, 0);
+  assert.equal(C.warningAuthorities(['meteoalarm-austria', 'meteoalarm-germany']), 'MeteoAlarm Austria, Germany');
 });

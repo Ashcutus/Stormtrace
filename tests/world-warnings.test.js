@@ -307,3 +307,16 @@ test('the warnings selector remembers the country, filters events and places, an
   assert.deepEqual(requests, ['/api/hazards?source=nws-warnings', '/api/hazards?source=eccc-warnings']);
   assert.match(get('warningStatus').textContent, /demo mode/);
 });
+
+
+test('one unreadable entry is counted and does not hide the other warnings', () => {
+  const alerts = json('nws-alerts'), areas = json('nws-areas'), whole = normalize('nws-warnings', [alerts, areas]).records.length;
+  alerts.features[0].properties.sent = 'yesterday';
+  const result = normalize('nws-warnings', [alerts, areas]); validateHazards('nws-warnings', result);
+  assert.equal(result.records.length, whole - 1); assert.deepEqual(result.components, [{ id: 'entries', lastSuccessfulFetch: now, unreadable: 1, error: { code: 'malformed', status: null } }]);
+  for (const feature of alerts.features) feature.properties.sent = 'yesterday';
+  assert.throws(() => normalize('nws-warnings', [alerts, areas]), 'a source that has changed is an error');
+  // The entry's good half must not end up in a group it shares with others.
+  const atom = fixture('meteoalarm-france.atom'), broken = atom.replace(/<cap:sent>[^<]*<\/cap:sent>/, '<cap:sent>soon</cap:sent>');
+  assert.notEqual(broken, atom); assert.equal(normalize('meteoalarm-france', broken).components[0].unreadable, 1);
+});

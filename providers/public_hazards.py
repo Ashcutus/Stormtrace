@@ -403,6 +403,19 @@ def warning(provider, id, fetched, issued, start, end, *, title, badge, area, ur
     return event(provider, id, p, fetched, issued, None, start, end, geometry, severity, authority)
 
 
+def read_each(rows, read):
+    """Reads every row. A few that cannot be read are left out and counted, so one odd entry does not hide the other
+    warnings. When many fail, the source itself has changed and that is an error."""
+    unreadable = 0
+    for row in rows:
+        try:
+            read(row)
+        except (HazardError, KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            unreadable += 1
+    require(unreadable <= max(3, len(rows) // 20) and (not rows or unreadable < len(rows)))
+    return unreadable
+
+
 def normalize_nws(raw, fetched):
     alerts, areas = raw
     joined = {}
@@ -413,7 +426,7 @@ def normalize_nws(raw, fetched):
         group['shapes'].extend(polygons(row.get('geometry')))
         group['sig'] = group['sig'] or string(p.get('sig') or '') or None
     records = []
-    for row in features(alerts, 2000):
+    def read(row):
         p = row['properties']
         require(p['status'] == 'Actual' and p['messageType'] in ('Alert', 'Update'))
         id = string(p['id'], True)
@@ -438,7 +451,8 @@ def normalize_nws(raw, fetched):
                                sourceTimes={k: p.get(k) for k in ('sent', 'effective', 'onset', 'ends', 'expires')},
                                transformations=['nws-cap-id-area-join'] if geometry else [])
         records.append(r)
-    return unique(records)
+    unreadable = read_each(features(alerts, 2000), read)
+    return unique(records), unreadable
 
 
 def normalize_eccc(raw, fetched):
@@ -446,11 +460,11 @@ def normalize_eccc(raw, fetched):
     matched = raw.get('numberMatched')
     require(type(matched) is int and matched == len(rows) and raw.get('numberReturned', len(rows)) == len(rows))
     records = []
-    for row in rows:
+    def read(row):
         p = row['properties']
         status = string(p['status_en'], True)
         if status.lower() == 'ended':
-            continue
+            return
         category = string(p['alert_type'], True)
         colour = string(p.get('risk_colour_en') or '').lower()
         badge = (colour if category.lower() == 'warning' and colour else category).upper()
@@ -469,7 +483,8 @@ def normalize_eccc(raw, fetched):
                                sourceTimes={k: p.get(k) for k in ('publication_datetime', 'validity_datetime',
                                                                  'event_end_datetime', 'expiration_datetime')})
         records.append(r)
-    return unique(records)
+    unreadable = read_each(rows, read)
+    return unique(records), unreadable
 
 
 def meteo_feed(raw):
@@ -499,12 +514,13 @@ def cap_polygon(value):
 
 def normalize_meteo(provider, raw, fetched, shapes=None):
     groups = {}
-    for entry in meteo_feed(raw):
+
+    def read(entry):
         field = lambda name: text(entry, name, CAP)
         severity = field('severity')
         badge = {'Moderate':'YELLOW','Severe':'ORANGE','Extreme':'RED'}.get(severity)
         if severity == 'Minor' or field('status') and field('status') != 'Actual' or field('message_type') == 'Cancel':
-            continue
+            return
         require(badge)
         title = field('event')
         require(title)
@@ -516,33 +532,39 @@ def normalize_meteo(provider, raw, fetched, shapes=None):
         entry_id = text(entry, 'id', ATOM)
         require(upstream or entry_id)
         key = (title, severity, start, end)
-        group = groups.setdefault(key, {'items': [], 'areas': {}, 'polygons': [], 'missing': False})
+        # Nothing is added to the group until the whole entry has been read.
+        shape, missing = [], False
         area = field('areaDesc')
         link = next((node.get('href') for node in entry.findall(ATOM + 'link')
                      if node.get('rel') == 'related' and node.get('href', '').startswith('https://meteoalarm.org')), None)
         url = official_link(link, ('meteoalarm.org','www.meteoalarm.org'), SOURCES[METEOALARM]['homepage'])
-        group['items'].append(dict(id=upstream or entry_id, entryId=entry_id or None, issued=issued,
+        item = dict(id=upstream or entry_id, entryId=entry_id or None, issued=issued,
                                    updated=instant(text(entry,'updated',ATOM)), authority=field('senderName') or None,
                                    certainty=field('certainty') or None, urgency=field('urgency') or None,
                                    body=wording(entry.findtext(CAP+'description')), instruction=wording(entry.findtext(CAP+'instruction')),
-                                   headline=wording(entry.findtext(CAP+'headline') or entry.findtext(ATOM+'title')), area=area, url=url))
-        if area:
-            group['areas'][area] = None
+                                   headline=wording(entry.findtext(CAP+'headline') or entry.findtext(ATOM+'title')), area=area, url=url)
         explicit = entry.findall(CAP+'polygon')
         if explicit:
             for node in explicit:
-                group['polygons'].extend(cap_polygon(node.text or ''))
+                shape.extend(cap_polygon(node.text or ''))
         else:
             codes = meteo_codes(entry)
             if not codes:
-                group['missing'] = True
+                missing = True
             for system, code in codes:
                 ids = [code] if system == 'EMMA_ID' else (shapes or {}).get('aliases', {}).get(system, {}).get(code, [])
                 parts = [(shapes or {}).get('areas', {}).get(id) for id in ids]
-                group['missing'] |= not parts or any(not g for g in parts)
+                missing |= not parts or any(not g for g in parts)
                 for g in parts:
                     if g:
-                        group['polygons'].extend(g)
+                        shape.extend(g)
+        group = groups.setdefault(key, {'items': [], 'areas': {}, 'polygons': [], 'missing': False})
+        group['items'].append(item)
+        group['polygons'].extend(shape)
+        group['missing'] |= missing
+        if area:
+            group['areas'][area] = None
+    unreadable = read_each(meteo_feed(raw), read)
     records = []
     for (title, severity, start, end), group in groups.items():
         items = sorted(group['items'], key=lambda i: (-i['issued'], i['id'], i['entryId'] or ''))
@@ -564,7 +586,7 @@ def normalize_meteo(provider, raw, fetched, shapes=None):
                                upstreamEntries=[{k:i[k] for k in ('id','entryId','issued','updated','authority','certainty','urgency')} for i in items],
                                transformations=['meteoalarm-group-by-event-severity-onset-expiry','cap-or-geocode-areas'])
         records.append(r)
-    return unique(records, limit=3000)
+    return unique(records, limit=3000), unreadable
 
 
 def distinct_polygons(coords):
@@ -617,16 +639,20 @@ def normalize(provider, raw, fetched, shapes=None):
         if provider not in PUBLIC_HAZARD_IDS:
             raise HazardError('configuration', provider)
         if provider == 'nws-warnings':
-            records = normalize_nws(raw, fetched)
+            records, unreadable = normalize_nws(raw, fetched)
         elif provider == 'eccc-warnings':
-            records = normalize_eccc(raw, fetched)
+            records, unreadable = normalize_eccc(raw, fetched)
         elif provider in WORLD_WARNING_IDS:
-            records = normalize_meteo(provider, raw, fetched, shapes)
+            records, unreadable = normalize_meteo(provider, raw, fetched, shapes)
         else:
             records = NORMALIZERS[provider](raw, fetched)
         if provider in WORLD_WARNING_IDS:
-            return dict(records=records, observations=[], sourceDataTimestamp=max(
+            result = dict(records=records, observations=[], sourceDataTimestamp=max(
                 (r['observedAt'] for r in records), default=None))
+            if unreadable:
+                result['components'] = [dict(id='entries', lastSuccessfulFetch=fetched, unreadable=unreadable,
+                                             error=dict(code='malformed', status=None))]
+            return result
         timestamps=[r['updatedAt'] for r in records if r['updatedAt'] is not None]
         return dict(records=records,observations=[r for r in records if r['domainPayload']['mode'] not in ('measurement','forecast')],sourceDataTimestamp=next((r['updatedAt'] for r in records if r['id']=='scales:0'),None) if provider=='swpc' else max(timestamps) if timestamps else None)
     except HazardError as error:

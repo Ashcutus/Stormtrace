@@ -1994,7 +1994,7 @@
     return true;
   }
 
-  const HAZARD_LABELS = { warning: "Weather warnings", flood: "Flood warnings", earthquake: "Earthquakes" };
+  const HAZARD_LABELS = { warning: "Severe weather warnings", flood: "Flood warnings", earthquake: "Earthquakes" };
   function renderHazardAlerts(alertState = hazardAlerts?.state) {
     const node = $("#hazardAlertStatus");
     if (!node || !alertState) return;
@@ -2008,7 +2008,8 @@
         const count = alertState.matches.filter((m) => m.kind === kind).length;
         if (status.uncovered) return `${HAZARD_LABELS[kind]}: no source for your location`;
         if (status.error && !status.checkedAt) return `${HAZARD_LABELS[kind]}: check failed, retrying`;
-        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.error ? " (last check failed)" : ""}`;
+        if (!status.checkedAt && !count) return `${HAZARD_LABELS[kind]}: checking`;
+        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.unplaced ? ` (${status.unplaced} without a usable map area)` : ""}${status.error ? " (last check failed)" : ""}`;
       });
       const checked = Math.max(0, ...Object.values(alertState.status).map((s) => s.checkedAt || 0));
       node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}`;

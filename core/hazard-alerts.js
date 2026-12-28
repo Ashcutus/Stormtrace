@@ -8,13 +8,21 @@
   const KM_PER_MILE = 1.609344;
   const DEFAULTS = Object.freeze({ warnings: false, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
   const WARNING_RANK = { RED: 0, AMBER: 1 };
+  const CHECK_MS = 5 * 60 * 1000;
   const UK_WARNINGS = 'metoffice-warnings-esri';
-  // Where each source has anything to say, as [west, south, east, north]. Elsewhere it is not asked, and its silence is
-  // never reported as "no warnings". Only a warning's own area decides whether it applies.
-  const COVERAGE = { warning: [-9, 49.5, 2.5, 61.5], flood: [-6.5, 49.8, 2, 55.9] };
-  const covers = (kind, { lat, lon }) => { const box = COVERAGE[kind]; return !box || (lon >= box[0] && lat >= box[1] && lon <= box[2] && lat <= box[3]); };
-  // Met Office warnings are always given in UK local time.
+  // England, as [west, south, east, north].
+  const FLOODS = [-6.5, 49.8, 2, 55.9];
+  // The sources that have anything to say about a place. Elsewhere none is asked, and its silence is never reported as
+  // "no warnings". Only a warning's own area decides whether it applies.
+  const sourcesFor = {
+    warning: ({ lat, lon }) => C.warningSourcesFor(lat, lon),
+    flood: ({ lat, lon }) => lon >= FLOODS[0] && lat >= FLOODS[1] && lon <= FLOODS[2] && lat <= FLOODS[3] ? ['flood'] : [],
+    earthquake: () => ['earthquake'],
+  };
+  // Met Office warnings are always given in UK local time, the others in the time of this device.
   const ukDate = (value) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' }).format(value) + ' UK local';
+  const localDate = (value) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(value);
+  const period = (r, now, date) => `${r.validFrom > now ? `from ${date(r.validFrom)} ` : ''}until ${date(r.validTo)}`;
 
   function readSettings(value) {
     const v = value && typeof value === 'object' ? value : {};
@@ -33,9 +41,27 @@
         kind: 'warning', id: r.id, rank: WARNING_RANK[r.domainPayload.badge], until: r.validTo,
         key: `warning:${r.id}:${r.domainPayload.badge}:${r.observedAt}:${r.domainPayload.version ?? ''}:${r.validTo}`,
         title: `${r.domainPayload.badge === 'RED' ? 'Red' : 'Amber'} weather warning at your location`,
-        body: `Met Office: ${r.domainPayload.title.toLowerCase()} warning until ${ukDate(r.validTo)}. Check the Met Office for full details.`,
+        body: `Met Office: ${r.domainPayload.title.toLowerCase()} warning ${period(r, now, ukDate)}. Check the Met Office for full details.`,
       }));
   }
+
+  // Severe warnings from the other national services. Each source says which of its levels count as `major`: orange and
+  // red in Canada and Europe, and warnings (not watches or advisories) of severe or extreme events in the US.
+  const isMajor = (r, now) => r.domainPayload.major === true && r.validTo > now;
+  function worldWarningMatches(records, point, now) {
+    return records.filter((r) => isMajor(r, now) && r.geometry && C.pointInPolygon([point.lon, point.lat], r.geometry)).map((r) => {
+      const { badge, event, authority } = r.domainPayload, europe = r.provider === 'meteoalarm-warnings', level = badge[0] + badge.slice(1).toLowerCase();
+      return {
+        kind: 'warning', id: r.id, rank: badge === 'RED' || r.displayPriority === 'urgent' ? 0 : 1, until: r.validTo,
+        // Services reissue a warning to update its text. Only another event, level or end is news.
+        key: `warning:${r.provider}:${event}:${badge}:${r.validTo}`,
+        title: `${r.provider === 'nws-warnings' ? event : `${level} weather warning`} at your location`,
+        body: `${europe ? 'EUMETNET – MeteoAlarm' : authority}: ${event} ${period(r, now, localDate)}.${europe ? ` Issued ${localDate(r.observedAt)}.` : ''} Check the official warning for full details.`,
+      };
+    });
+  }
+  /** Severe warnings that cannot be compared with a place, because all or part of their area is missing. */
+  const unplaced = (records, matches, now) => records.filter((r) => isMajor(r, now) && (!r.geometry || r.domainPayload.geometryNote) && !matches.some((match) => match.id === r.id)).length;
 
   // England flood warnings (level 1 severe, level 2 warning) whose area contains the point.
   function floodMatches(records, areas, point) {
@@ -62,50 +88,67 @@
   }
 
   /**
-   * `sources` gives the records: warnings(id), floods(), floodArea(id) as geometries, and quakes(). `storage` remembers what
-   * was already announced.
+   * `sources` gives the records: warnings(id) as { records, components }, floods(), floodArea(id) as geometries, and quakes().
+   * `storage` remembers what was already announced.
    */
   function createHazardAlerts({ sources, now = Date.now, getLocation, getSettings, notify, onChange = () => {}, storage = null, demo = false, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) } = {}) {
-    const areas = new Map(), areaTries = new Map();
+    const areas = new Map(), areaTries = new Map(), told = new Set();
     // The last records of each source. They are matched afresh for the place, settings and time of the moment, so a failed
     // check never keeps an alert that has expired or that belongs to somewhere else.
-    const held = {}, KINDS = { warning: 'warnings', flood: 'floods', earthquake: 'quakes' };
+    // By kind and then by source: near a border more than one country's warnings are asked for.
+    const held = { warning: new Map(), flood: new Map(), earthquake: new Map() }, KINDS = { warning: 'warnings', flood: 'floods', earthquake: 'quakes' };
     const state = { matches: [], status: {}, checking: false };
     let timer = null, soon = null, generation = 0;
     function notified() { try { const v = JSON.parse(storage?.getItem(NOTIFIED_KEY) || '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; } }
     function remember(keys) { try { storage?.setItem(NOTIFIED_KEY, JSON.stringify(keys.slice(-MAX_NOTIFIED))); } catch { /* alerts still work for this session */ } }
+    /** The active flood warnings whose outline has not been read yet, most severe first. */
+    const missingAreas = (records) => [...new Set(records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2)
+      .sort((a, b) => a.domainPayload.level - b.domainPayload.level).map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
     /** Matches what is held and passes on anything new. Called for each source as it answers: none waits for another. */
     function publish() {
       const settings = readSettings(getSettings?.()), point = getLocation?.();
-      const match = { warning: (records) => warningMatches(records, point, now()), flood: (records) => floodMatches(records, areas, point), earthquake: (records) => quakeMatches(records, point, settings, now()) };
-      const found = [];
+      const match = { warning: (records, id) => (id === UK_WARNINGS ? warningMatches : worldWarningMatches)(records, point, now()), flood: (records) => floodMatches(records, areas, point), earthquake: (records) => quakeMatches(records, point, settings, now()) };
+      const found = [], keys = new Set();
       for (const [kind, setting] of Object.entries(KINDS)) {
-        if (demo || !point || !settings[setting]) { delete held[kind]; delete state.status[kind]; continue; }
-        if (!covers(kind, point)) { delete held[kind]; state.status[kind] = { uncovered: true }; continue; }
-        if (state.status[kind]?.uncovered) delete state.status[kind];
-        const matches = held[kind] ? match[kind](held[kind]) : [];
-        if (state.status[kind]) state.status[kind].count = matches.length;
-        found.push(...matches);
+        const parts = held[kind], ids = demo || !point || !settings[setting] ? null : sourcesFor[kind](point);
+        for (const id of parts.keys()) if (!ids?.includes(id)) parts.delete(id);
+        if (!ids) { delete state.status[kind]; continue; }
+        if (!ids.length) { state.status[kind] = { uncovered: true }; continue; }
+        if (!parts.size) { if (state.status[kind]?.uncovered) delete state.status[kind]; continue; }
+        const answers = [...parts.values()], matches = [...parts].flatMap(([id, part]) => part.records ? match[kind](part.records, id) : []);
+        const status = {
+          // Only when all have answered has the place been checked, as long ago as the oldest answer.
+          checkedAt: parts.size === ids.length && answers.every((part) => part.checkedAt) ? Math.min(...answers.map((part) => part.checkedAt)) : null,
+          error: answers.some((part) => part.error), count: matches.length,
+        };
+        const failedAt = Math.max(0, ...answers.map((part) => part.failedAt || 0));
+        if (failedAt) status.failedAt = failedAt;
+        if (kind === 'warning') {
+          status.sources = ids;
+          status.unplaced = [...parts].reduce((sum, [id, part]) => sum + (part.unreadable || 0) + (part.records && id !== UK_WARNINGS ? unplaced(part.records, matches, now()) : 0), 0);
+        }
+        if (kind === 'flood') status.unchecked = missingAreas(answers[0].records || []).length;
+        state.status[kind] = status;
+        for (const item of matches) if (!keys.has(item.key)) { keys.add(item.key); found.push(item); }
       }
       state.matches = found.sort((a, b) => a.rank - b.rank);
       // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
-      const seen = notified(), delivered = state.matches.filter((m) => !seen.includes(m.key)).filter((m) => notify?.(m) === true);
+      const seen = notified(), delivered = state.matches.filter((m) => !seen.includes(m.key) && !told.has(m.key)).filter((m) => notify?.(m) === true);
+      // Kept here as well: without storage an alert would come back at every check.
+      for (const m of delivered) told.add(m.key);
       if (delivered.length) remember([...seen, ...delivered.map((m) => m.key)]);
       onChange(state);
     }
     /** Area outlines rarely change, so they are kept. Severe warnings come first, and one that fails goes to the back. */
     async function floodAreas(records, current) {
-      const active = records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).sort((a, b) => a.domainPayload.level - b.domainPayload.level);
-      const missing = () => [...new Set(active.map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
-      const wanted = missing().sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
-      state.status.flood.unchecked = missing().length;
+      const wanted = missingAreas(records).sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
       // Small batches bound upstream requests. In a widespread flood the rest follow a minute later.
       for (let i = 0; i < wanted.length && current(); i += 3) {
         await Promise.all(wanted.slice(i, i + 3).map(async (id) => {
           try { areas.set(id, (await sources.floodArea(id)).map((geometry) => C.normalizeGeometry(geometry)).filter(Boolean)); areaTries.delete(id); }
           catch { areaTries.set(id, (areaTries.get(id) || 0) + 1); }
         }));
-        if (current() && state.status.flood) { state.status.flood.unchecked = missing().length; publish(); }
+        if (current()) publish();
       }
     }
     async function check() {
@@ -113,23 +156,25 @@
       state.checking = !demo && Boolean(point) && (settings.warnings || settings.floods || settings.quakes);
       publish();
       if (!state.checking) return state;
-      const source = async (kind, load, then) => {
-        if (!settings[KINDS[kind]] || !covers(kind, point)) return;
+      const source = async (kind, id, load, then) => {
+        const parts = held[kind];
         try {
-          const records = await load();
+          const { records, components } = await load();
           if (!current()) return;
-          held[kind] = records; state.status[kind] = { checkedAt: now(), count: 0, error: false };
+          const unreadable = (components || []).reduce((sum, item) => sum + (item.unreadable || 0), 0);
+          parts.set(id, { records, unreadable, checkedAt: now(), error: false });
         } catch {
           if (!current()) return;
-          state.status[kind] = { ...(state.status[kind] || {}), error: true, failedAt: now() };
+          parts.set(id, { ...parts.get(id), error: true, failedAt: now() });
         }
         publish();
-        if (!state.status[kind]?.error) await then?.(held[kind]);
+        if (!parts.get(id)?.error) await then?.(parts.get(id)?.records);
       };
+      const wanted = (kind) => settings[KINDS[kind]] ? sourcesFor[kind](point) : [];
       await Promise.all([
-        source('warning', () => sources.warnings(UK_WARNINGS)),
-        source('flood', () => sources.floods(), (records) => records && floodAreas(records, current)),
-        source('earthquake', () => sources.quakes()),
+        ...wanted('warning').map((id) => source('warning', id, () => sources.warnings(id))),
+        ...wanted('flood').map((id) => source('flood', id, async () => ({ records: await sources.floods() }), (rows) => rows && floodAreas(rows, current))),
+        ...wanted('earthquake').map((id) => source('earthquake', id, async () => ({ records: await sources.quakes() }))),
       ]);
       if (!current()) return state;
       clearTimer(soon); soon = state.status.flood?.unchecked && timer ? setTimer(check, 60 * 1000) : null;
@@ -139,11 +184,11 @@
     }
     // Also while the window is hidden: that is when an alert matters most.
     function start() { stop(); again(); return check(); }
-    function again() { timer = setTimer(() => { again(); return check(); }, 10 * 60 * 1000); }
+    function again() { timer = setTimer(() => { again(); return check(); }, CHECK_MS); }
     /** A check that is still under way must not announce anything after this. */
     function stop() { generation += 1; clearTimer(timer); clearTimer(soon); timer = soon = null; }
     return { state, check, start, stop };
   }
 
-  C.HazardAlerts = Object.freeze({ DEFAULTS, NOTIFIED_KEY, MAX_NOTIFIED, readSettings, warningMatches, floodMatches, quakeMatches, create: createHazardAlerts });
+  C.HazardAlerts = Object.freeze({ DEFAULTS, NOTIFIED_KEY, MAX_NOTIFIED, readSettings, warningMatches, worldWarningMatches, floodMatches, quakeMatches, create: createHazardAlerts });
 })();

@@ -4,7 +4,7 @@
   // Broad routing boxes may overlap. Only a warning polygon can establish local coverage.
   // BEGIN WARNING REGIONS JSON
   const regions = [
-    {"id": "metoffice-warnings-esri", "group": "uk", "name": "United Kingdom", "bounds": [[-6.15, 49.5, 2.5, 55], [-9, 55, 0, 61.5], [-8.5, 53.95, -5.3, 55.6]]},
+    {"id": "metoffice-warnings-esri", "group": "uk", "name": "United Kingdom", "bounds": [[-6.15, 49.5, 2.5, 55], [-6.6, 49.8, -6.1, 50.1], [-9, 55, 0, 61.5], [-8.5, 53.95, -5.3, 55.6]]},
     {"id": "nws-warnings", "group": "us", "name": "United States", "bounds": [[-126, 24, -81, 42.2], [-125, 41.5, -94, 49.5], [-95, 41, -82, 49], [-82, 41, -65.5, 43.4], [-77, 43, -65.5, 48], [-82, 23, -65.5, 42], [-180, 50, -129, 72], [169, 50, 180, 56], [-163, 17, -153, 24], [-68.5, 16, -63, 20], [142, 11, 148, 22], [-173, -16, -167, -10]]},
     {"id": "eccc-warnings", "group": "canada", "name": "Canada", "bounds": [[-142, 48.8, -52, 84], [-133, 47.5, -122, 49.5], [-84, 41.6, -75, 48.8], [-76, 44, -50, 48.8], [-62, 45, -48, 61], [-65, 42.5, -58, 48]]},
     {"id": "meteoalarm-austria", "group": "europe", "name": "Austria", "bounds": [[9, 46, 17.5, 49.4]]},
