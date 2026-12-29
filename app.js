@@ -2249,7 +2249,10 @@
 
   function openDatabase() { return platform.strikeStorage.open(); }
 
-  async function loadHistory() {
+  // One after the other: a second reading must not see cells that the first is just joining into hours.
+  let reading = Promise.resolve();
+  function loadHistory() { return reading = reading.then(readHistory, readHistory); }
+  async function readHistory() {
     if (!state.db) return;
     const saved = await platform.strikeStorage.load(state.db, clock.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
     // Lightning that versions before 2.0 saved came from a network whose data may not be used this way.

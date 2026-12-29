@@ -118,8 +118,10 @@ test("saved lightning is kept and read by the corrected clock, and not thrown aw
   app.useStrikeStorage({ prune: (_db, cutoff) => did.push(["prune", cutoff]), cap: () => did.push(["cap"]), load: async (_db, cutoff) => { did.push(["load", cutoff]); return []; } });
   Object.assign(app.state, { db: {}, monitoringPaused: true });
   app.pruneDatabase(); assert.deepEqual(did, [["cap"]]);
-  await app.clock.refresh(); app.pruneDatabase();
+  await app.clock.refresh(); await new Promise(setImmediate); app.pruneDatabase();
   assert.deepEqual(did.slice(1), [["load", app.now() - DAY], ["prune", app.now() - DAY]]);
+  let first; const order = []; app.useStrikeStorage({ load: () => new Promise((done) => { order.push("begins"); first ??= done; if (order.length > 1) done([]); }) });
+  const both = [app.loadHistory(), app.loadHistory()]; await new Promise(setImmediate); assert.equal(order.length, 1, "the second waits for the first"); first([]); await Promise.all(both); assert.equal(order.length, 2);
 });
 
 test("a question about the time that gets no answer is given up and asked again", async () => {
