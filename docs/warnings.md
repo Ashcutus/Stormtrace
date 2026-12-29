@@ -16,7 +16,7 @@ The RSS feed is a summary only. It does not include:
 - per-warning issue and expiry times
 - full advice and update reasons
 
-![Met Office weather warning summaries in Stormtrace](screenshots/weather-warnings.png)
+![Met Office weather warnings for snow and ice in Scotland, each with a Show on map button](screenshots/weather-warnings.png)
 
 Summaries are not kept in local history. A warning disappearing from the feed does not mean it was cancelled. Always open the official warning for timing and advice.
 
@@ -61,7 +61,7 @@ This is not a complete archive. The Met Office keeps change records for about 24
 
 Choose **Warning map** inside Weather warnings to see current warning areas on a dedicated UK map. It needs no key.
 
-![The UK warning map with an amber Storm Boelo wind warning open: when it starts, its period in UK local time, popup size buttons and a collapsible What to expect section, beside severity filters and a colour-coded list of areas](screenshots/warning-map.png)
+![The UK warning map with a yellow snow and ice warning open: when it starts, its period in UK local time, popup size buttons and a collapsible What to expect section, beside severity filters and the list of affected areas](screenshots/warning-map.png)
 
 The map uses a public, Met Office-linked Esri beta service under the NSWWS Open Licence. The Met Office does not support that service's API, and it can lag behind the official website. Expired areas are left out, and future warnings stay visible. Select an area or its label to open the full warning; its popup leads with the same validity period. **Auto** sizes the popup to its text; **S**, **M** and **L** keep it at one width instead. The choice is remembered. **What to expect** starts open and **Further details** stays folded away until you need it; a popup too long for the map scrolls as one. Each entry in the side list carries its official warning colour; hover over or focus an entry to highlight its area on the map, and hover over an area to highlight its entry. Select the Yellow, Amber or Red key to hide or show that level on the map and in the list; each shows how many areas it has.
 
