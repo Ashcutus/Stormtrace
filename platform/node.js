@@ -93,7 +93,7 @@ export function radarWorker(root, operation, key = '', source = 'metoffice-radar
 // uses only Python's standard library, independent of optional radar decoders.
 export function publicHazardWorker(root, id, previous = null) {
   return new Promise((resolveResult, reject) => {
-    const child=execFile('python3', ['-m', 'providers.public_hazards', id, 'current'], { cwd: root, timeout: 40000, maxBuffer: 12_000_000, encoding: 'buffer' }, (error, stdout, stderr) => {
+    const child=execFile('python3', ['-m', 'providers.public_hazards', id, 'current'], { cwd: root, timeout: 40000, maxBuffer: 40_000_000, encoding: 'buffer' }, (error, stdout, stderr) => {
       if (!error) return resolveResult(stdout);
       let details;
       try { details = JSON.parse(stderr.toString()); } catch { details = { code: error.killed ? 'timeout' : 'configuration' }; }

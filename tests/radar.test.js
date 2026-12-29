@@ -98,6 +98,22 @@ print('ok')
   assert.equal(execFileSync(python,['-c',script],{encoding:'utf8'}).trim(),'ok');
 });
 
+test('radar that moves to another country with the saved place does not keep the old pictures', async () => {
+  const saved = { document: globalThis.document, L: globalThis.L }, nodes = new Map(), drawn = [], element = () => ({ events: {}, style: {}, dataset: {}, classList: { add() {}, remove() {} }, addEventListener(name, run) { this.events[name] = run; }, setAttribute() {}, replaceChildren() {}, append() {} });
+  const node = (id) => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }, wait = async () => { for (let n = 0; n < 10; n += 1) await new Promise((done) => setImmediate(done)); };
+  globalThis.document = { hidden: false, createElement: element, addEventListener() {}, getElementById: node };
+  globalThis.L = { imageOverlay(url) { const on = {}; drawn.push(url); return { once(name, run) { on[name] = run; }, addTo() { on.load(); } }; } };
+  Object.assign(node('radarSource'), { value: 'metoffice-radar', options: ['metoffice-radar', 'noaa-conus'].map((value) => ({ value })) });
+  const click = (id) => node(id).events.click(); let place = { lat: 51.5, lon: -0.12 };
+  try {
+    const value = { ...payload(), legend: { levels: [], colours: [], unit: 'mm/h' }, health: { ...C.health(900000), lastSuccessfulFetch: at, available: true } };
+    globalThis.StormtraceRadar.mountRadar({ map: { createPane() {}, getPane: () => ({ style: {} }), removeLayer() {} }, place: () => place, fetch: async (url) => { if (url !== '/api/radar') throw new Error('no answer'); return { ok: true, json: async () => value }; } });
+    click('radarButton'); await wait(); assert.equal(drawn.length, 1); click('radarButton'); click('radarButton'); await wait(); const uk = drawn.length; assert.ok(uk >= 2, 'the same source again'); click('radarButton');
+    place = { lat: 28, lon: -82.5 }; click('radarButton'); await wait(); assert.equal(node('radarSource').value, 'noaa-conus'); assert.equal(node('radarTimeline').disabled, true); assert.equal(node('radarFrameTime').textContent, '');
+    click('radarLatest'); await wait(); assert.equal(drawn.length, uk, 'no British picture under an American name');
+  } finally { if (node('radarButton').checked) click('radarButton'); Object.assign(globalThis, saved); }
+});
+
 test('radar UI preserves the map view on toggles, swaps loaded frames, retains failures, and isolates demo', async () => {
   const original={document:globalThis.document,L:globalThis.L, warnings:globalThis.StormtraceWarnings};
   const elements=Object.fromEntries(['radarButton','radarPanel','radarStatus','radarTimeline','radarAttribution','radarFrameTime','radarLatest'].map(id=>[id,{listeners:{},addEventListener(n,f){this.listeners[n]=f;},setAttribute(n,v){this[n]=v;}}]));

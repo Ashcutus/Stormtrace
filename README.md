@@ -16,7 +16,7 @@
 
 ![Stormtrace showing lightning seen by weather satellites across the world, with hotspots and activity in the sidebar](docs/screenshots/overview.png)
 
-Watch thunderstorms light up the map as weather satellites see them, and get a quiet desktop alert if lightning comes close to you. When you want the bigger picture, one click brings up rain radar, UK weather warnings, floods, earthquakes, tropical cyclones, volcanoes, tsunami bulletins and space weather, all straight from official and public sources.
+Watch thunderstorms light up the map as weather satellites see them, and get a quiet desktop alert if lightning comes close to you. When you want the bigger picture, one click brings up rain radar, official weather warnings, floods, earthquakes, tropical cyclones, volcanoes, tsunami bulletins and space weather, all straight from official and public sources.
 
 Your location stays on your computer. There's no account, no cloud service, and nothing runs in the background once Stormtrace is closed, unless you ask it to keep watching.
 
@@ -43,13 +43,17 @@ Lightning comes from NOAA and EUMETSAT weather satellites, which see it from abo
 
 Set your location once, choose an alert radius between 5 and 50 miles, and turn on **Desktop alerts**. Stormtrace will let you know when lightning is seen inside that circle, at most once every two minutes. The sidebar keeps a running count and shows roughly how far away the closest lightning was. If a satellite stops sending data, the sidebar and the status line say so instead of showing a quiet sky. In Europe, Africa and the Middle East, lightning reaches Stormtrace 5 to 15 minutes after it happens.
 
-You can also ask to hear about **amber and red Met Office weather warnings** covering your location, **England flood warnings** for your area, and **earthquakes** above a chosen size within a chosen distance. Each alert copies the official information once per update and links you back to the source.
+**Is it coming your way?** Under **Alerts near you**, Stormtrace follows the storms around you from their lightning and says when one is heading for you, roughly when it could arrive, or that it is moving away. Switch on **Rain timing** and it also reads the radar every ten minutes to estimate when rain may start or stop. Both give a range of times, never an exact one, and both are Stormtrace's own estimates, not official forecasts. Many storms form on the spot, so hearing nothing doesn't mean nothing is coming. Tick **Storms heading your way** to get an alert as well. Your location never leaves your computer for any of this.
+
+You can also ask to hear about **severe weather warnings** covering your location in the UK, the US, Canada and most of Europe, **England flood warnings** for your area, and **earthquakes** above a chosen size within a chosen distance. Each alert copies the official information once per update and links you back to the source.
 
 While Stormtrace is running, on any workspace, the storm icon in your Omarchy bar keeps watch: it turns into a bolt while lightning is inside your radius and shows an alert symbol when a hazard affects you. It's dimmed when Stormtrace isn't running.
 
-Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and the alerts and the bar icon carry on without it: press the bar icon to bring the window back, and choose **Exit** (or press `Ctrl+Q`) to stop everything.
+Click the icon for a small card with the closest lightning, a storm or rain on its way, any warnings that affect you and when they were last checked. **Open Stormtrace** in the card, or a right click on the icon, opens the window.
 
-![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts and hazard alert options](docs/screenshots/activity-monitoring.png)
+Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and a small local service carries on checking for you, using far less memory than the window. What it sees is on the map when you open Stormtrace again. To stop it, choose **Stop watching** in the card, or **Exit** in the window (`Ctrl+Q`).
+
+![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts, rain timing, and alerts for storms, weather warnings, floods and earthquakes](docs/screenshots/activity-monitoring.png)
 
 ### 🌧️ See the rain
 
@@ -57,7 +61,7 @@ Turn on **Radar** to see the last three hours of radar for the UK, Europe, the U
 
 - **UK and Europe:** rainfall rate from the Met Office and EUMETNET, every 15 minutes.
 - **United States:** radar reflectivity from NOAA for the contiguous states, Alaska, Hawaii, the Caribbean and Guam, every couple of minutes. Switch to **precipitation type** to tell rain, snow and hail apart.
-- **Canada:** rain and snowfall rates from Environment and Climate Change Canada, every 6 minutes. Its **precipitation type** goes further, picking out mixed rain and snow and freezing rain by intensity. Areas outside radar coverage are hatched, so a clear patch inside coverage really does mean nothing is falling.
+- **Canada:** rain and snowfall rates from Environment and Climate Change Canada, every 6 minutes. Its **precipitation type** goes further, picking out mixed rain and snow and freezing rain by intensity. Areas outside radar coverage are hatched, so a clear patch inside coverage means the radar sees nothing falling.
 
 <table>
   <tr>
@@ -78,7 +82,7 @@ The **Hazards** buttons along the top open each view. A small square on each but
 
 | View | What you'll see | Source |
 | --- | --- | --- |
-| **Weather warnings** | UK warnings in the official yellow, amber and red, plus a dedicated warning map | Met Office |
+| **Weather warnings** | Official warnings in their own colours for the UK, the US, Canada and most of Europe, with a warning map for each | Met Office, US National Weather Service, Environment and Climate Change Canada, EUMETNET – MeteoAlarm |
 | **Floods** | Live flood alerts and warnings for England, with links for Wales, Scotland and Northern Ireland | Environment Agency |
 | **Earthquakes** | The past day of earthquakes worldwide, with estimated shaking where USGS publishes it | USGS |
 | **Cyclones** | Active tropical storms in the Atlantic and eastern and central Pacific | NOAA NHC |
@@ -151,9 +155,9 @@ No `sudo` is needed, and nothing runs at boot. The small local service starts wh
 
 The welcome appears once on a new install. If you already have saved settings, you won't see it.
 
-### Weather warnings: full details
+### UK weather warnings: full details
 
-Weather warnings work straight away using the Met Office's public summaries. For the full warning text, affected areas, validity times, saved history and a highlight when your location is inside a warning, add a free Met Office Weather DataHub key to the app's `.env`:
+UK weather warnings work straight away using the Met Office's public summaries. For the full warning text, affected areas, validity times, saved history and a highlight when your location is inside a warning, add a free Met Office Weather DataHub key to the app's `.env`:
 
 ```dotenv
 METOFFICE_WARNINGS_API_KEY=your_subscription_key

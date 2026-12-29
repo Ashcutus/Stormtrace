@@ -78,8 +78,14 @@
         Object.assign(this.state, { records: clone(payload.records || []), health: clone(payload.health), configured: payload.configured, components: clone(payload.components || []), retryAt: payload.components?.some(c=>c.error) ? Math.min(...payload.components.filter(c=>c.error).map(c=>c.retryAt||this.now())) : payload.health?.lastSuccessfulFetch ? payload.health.lastSuccessfulFetch+payload.health.expectedUpdateInterval : 0, cached: false });
         try {
           await this.recordObserved([...(payload.observations || []), ...(payload.records || [])]);
-          const snapshot={records:this.state.records,health:this.state.health,configured:this.state.configured,components:this.state.components},signature=C.canonical(snapshot);
-          if(signature!==this.snapshotSignature){await this.snapshotStorage?.update("latest",()=>snapshot);this.snapshotSignature=signature;}
+          if (this.snapshotStorage) {
+            const snapshot = { records: this.state.records, health: this.state.health, configured: this.state.configured, components: this.state.components };
+            const signature = C.canonical(snapshot);
+            if (signature !== this.snapshotSignature) {
+              await this.snapshotStorage.update("latest", () => snapshot);
+              this.snapshotSignature = signature;
+            }
+          }
           // Retention scans the shared archive; bound it independently of the poll rate.
           if (this.history && (this.lastRetainedAt == null || this.now() - this.lastRetainedAt >= this.retainInterval)) {
             await this.history.retain({ provider: this.id, before: this.now() - this.retentionDays * 86400000, keepLatest: false, maxEvents: this.maxEvents });
@@ -96,15 +102,195 @@
     }
   }
 
+  const REGION_KEY = "stormtrace:warning-region";
+  const UK = "metoffice-warnings-esri";
+  let savedLocation = () => null;
+  let chosenRegion = null;
+
+  function regionFor(location) {
+    let saved;
+    try { saved = (globalThis.StormtracePlatform?.settingsStorage || globalThis.localStorage)?.getItem(REGION_KEY); } catch { /* Storage may be unavailable. */ }
+    const remembered = C.WARNING_REGIONS.find(region => region.id === (chosenRegion || saved));
+    if (remembered) return remembered;
+    const point = (location || savedLocation)();
+    const [id] = C.warningSourcesFor(point?.lat, point?.lon);
+    return C.WARNING_REGIONS.find(region => region.id === id)
+      || C.WARNING_REGIONS[0];
+  }
+
+  function regionSelector(select, onChange) {
+    if (!select) return;
+    const europe = document.createElement("optgroup");
+    europe.label = "Europe";
+    for (const region of C.WARNING_REGIONS) {
+      const option = UI.text(region.group === "europe" ? europe : select, "option", region.name);
+      option.value = region.id;
+    }
+    select.append(europe);
+    select.addEventListener("change", () => {
+      const region = C.WARNING_REGIONS.find(candidate => candidate.id === select.value);
+      if (!region) return;
+      chosenRegion = region.id;
+      try { (globalThis.StormtracePlatform?.settingsStorage || globalThis.localStorage)?.setItem(REGION_KEY, region.id); } catch { /* Keep the selection for this session. */ }
+      onChange(region);
+    });
+  }
+
+  function worldBatch(id, result) {
+    const source = C.getSource(id);
+    const hosts = { "nws-warnings": ["forecast.weather.gov", "www.weather.gov"], "eccc-warnings": ["weather.gc.ca", "www.weather.gc.ca"],
+      "meteoalarm-warnings": ["meteoalarm.org", "www.meteoalarm.org"] };
+    const malformed = () => new C.ProviderError("malformed", id, "local_response");
+    if (result?.configured !== true || !result.health || !Array.isArray(result.records) ||
+        !Array.isArray(result.observations) || result.records.length > 5000) throw malformed();
+    return C.keepReadable(result, (record) => {
+      C.event(record);
+      const p = record.domainPayload, url = new URL(p.url);
+      if (record.kind !== "warning" || record.provider !== source.id || p.status !== "ISSUED" ||
+          p.mode !== "bulletin" || typeof p.major !== "boolean" ||
+          !["badge", "event", "headline", "area", "authority", "body", "instruction"].every(key => typeof p[key] === "string") ||
+          ![record.observedAt, record.validFrom, record.validTo].every(Number.isFinite) ||
+          (record.geometry && !["Polygon", "MultiPolygon"].includes(record.geometry.type)) ||
+          url.protocol !== "https:" || url.username || url.password || !hosts[source.id].includes(url.host) ||
+          (p.bulletins && (!Array.isArray(p.bulletins) || !p.bulletins.every(b => b && ["area","body","instruction"].every(k => typeof b[k] === "string"))))) throw malformed();
+    }, id);
+  }
+
+  const worldControllers = new Map();
+  const worldObservers = new Set();
+  function worldController(id) {
+    if (!worldControllers.has(id)) {
+      worldControllers.set(id, new WarningController({
+        id, endpoint: "/api/hazards?source=" + id, interval: C.getSource(id).expectedUpdateInterval,
+        validate: result => worldBatch(id, result),
+        onChange: () => { for (const notify of worldObservers) notify(id); }
+      }));
+    }
+    return worldControllers.get(id);
+  }
+
+  const priority = { urgent: 0, high: 1, normal: 2, low: 3 };
+  const badgeRank = { RED: 0, ORANGE: 1, YELLOW: 2, WARNING: 0, WATCH: 1, ADVISORY: 2, STATEMENT: 3 };
+  function worldRecords(records, query = "", now = Date.now()) {
+    return records.filter(({ validTo, domainPayload: p }) =>
+      validTo > now && (!query || [p.event, p.area].some(value => value.toLowerCase().includes(query))))
+      .sort((a, b) => (priority[a.displayPriority] ?? 2) - (priority[b.displayPriority] ?? 2) ||
+        (badgeRank[a.domainPayload.badge] ?? 3) - (badgeRank[b.domainPayload.badge] ?? 3) ||
+        b.observedAt - a.observedAt || a.id.localeCompare(b.id));
+  }
+
+  function sourceLink(parent, label, href, className = "") {
+    const link = UI.text(parent, "a", label, className);
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  function delayNotice(parent, source) {
+    const notice = source.delayNotice || "Updates can take time to reach Stormtrace. Check the official source for current advice.";
+    UI.text(parent, "p", notice, "world-warning-note");
+  }
+
+  function worldSource(parent, source) {
+    parent.replaceChildren();
+    sourceLink(parent, source.name, source.homepage);
+    if (source.licence?.termsUrl) {
+      UI.text(parent, "span", " · ");
+      sourceLink(parent, "Source licence", source.licence.termsUrl);
+    }
+  }
+
+  const worldColour = (source, badge) => source.colours?.[badge] || "#d4d8df";
+  function worldTimes(parent, r, now) {
+    const block = UI.text(parent, "div", "", "warning-validity");
+    const status = UI.validityStatus(r.validFrom, r.validTo, now);
+    block.dataset.state = status.state;
+    UI.text(block, "span", status.text, "warning-validity-status");
+    UI.text(block, "span", "Issued " + UI.date(r.observedAt));
+    UI.text(block, "strong", UI.date(r.validFrom) + " to " + UI.date(r.validTo), "warning-validity-period");
+    return block;
+  }
+
+  function worldDetails(parent, p) {
+    const bulletins = p.bulletins?.length ? p.bulletins : [p];
+    if (!bulletins.some(b => b.body || b.instruction)) return;
+    const details = UI.text(parent, "details", "", "warning-popup-section");
+    UI.text(details, "summary", "Warning text and instructions");
+    for (const bulletin of bulletins) {
+      if (bulletins.length > 1 && bulletin.area) UI.text(details, "h4", bulletin.area);
+      if (Number.isFinite(bulletin.issuedAt)) UI.text(details, "p", "Issued " + UI.date(bulletin.issuedAt));
+      if (bulletin.body) UI.text(details, "p", bulletin.body, "warning-text");
+      if (bulletin.instruction) {
+        UI.text(details, "h4", "Instructions");
+        UI.text(details, "p", bulletin.instruction, "warning-text");
+      }
+    }
+  }
+
   function mountWarnings({ getLocation = () => null, demo = false } = {}) {
+    savedLocation = getLocation;
     const $ = (id) => document.getElementById(id);
     const dialog = $("warningsDialog"), list = $("warningList"), status = $("warningStatus"), refresh = $("warningRefresh");
+    const panel = dialog.querySelector?.(".dialog-card");
+    if (panel) UI.fitPanels([panel]);
     const controller = new WarningController({ location: getLocation, onChange: render });
     const summaries = new WarningController({ id: 'metoffice-warnings-rss', endpoint: '/api/hazards?source=metoffice-warnings-rss', interval: 300000, validate: payload => globalThis.StormtracePublicHazards.validBatch('metoffice-warnings-rss',payload), onChange: render });
     $("warningAttribution").textContent = C.getSource(ID).attribution;
     const collection = UI.collection(dialog,list,$("warningArchive"),$("warningHistory"));
     dialog.addEventListener("collectionchange",render);
-    let timer = null, initialization = null;
+    let timer = null, initialization = null, region = C.WARNING_REGIONS[0];
+    const select = $("warningRegion");
+    const historyButton = $("warningHistory");
+    const historyNote = $("warningWorldHistory");
+    const ukLinks = $("warningUkLinks");
+    const sourceLinks = $("warningWorldLinks");
+    const delay = $("warningWorldDelay");
+    regionSelector(select, chooseRegion);
+    worldObservers.add(id => { if (region.id === id) render(); });
+
+    function chooseRegion(next) {
+      if (region.id !== next.id) collection.reset();
+      region = next;
+      if (select) select.value = region.id;
+      render();
+      poll();
+      clearInterval(timer);
+      if (dialog.open && !demo) timer = setInterval(poll, region.id === UK ? 60000 : 15000);
+    }
+
+    function renderWorld() {
+      const source = C.getSource(region.id);
+      const active = worldController(region.id), state = active.state;
+      const all = demo ? [] : worldRecords(state.records, "", active.now());
+      const filtered = worldRecords(all, collection.filter(), active.now());
+      refresh.disabled = demo || state.loading;
+      status.textContent = demo ? "Live warnings are disabled in demo mode." : UI.healthMessage(state, active.now(), "warnings", all.length);
+      if (!demo) UI.sourceStatus("warningsButton", state);
+      collection.summary?.(filtered.length, all.length, state);
+      UI.keyed(list, filtered.slice(0, collection.limit()), (parent, r) => {
+        const p = r.domainPayload;
+        const card = text(parent, "article", "", "warning-card world-warning-card");
+        card.style.setProperty("--world-warning-colour", worldColour(source, p.badge));
+        text(card, "span", p.badge, "warning-badge");
+        text(card, "h3", p.event);
+        UI.cardActions(card, {
+          onShowMap: r.geometry ? () => globalThis.StormtraceWarningMap?.show({ region: region.id, id: r.id }) : null,
+          link: { label: "Read the official warning", url: p.url }
+        });
+        if (p.headline !== p.event) text(card, "p", p.headline);
+        text(card, "p", p.area);
+        worldTimes(card, r, active.now());
+        worldDetails(card, p);
+        const geometryNote = p.geometryNote || (!r.geometry && "No map area is available for this warning.");
+        if (geometryNote) text(card, "p", geometryNote, "world-warning-note");
+        text(card, "p", source.attribution + (p.authority !== source.authority ? " · " + p.authority : ""), "dialog-attribution");
+        if (source.delayNotice) {
+          sourceLink(card, "MeteoAlarm website", source.homepage);
+          delayNotice(card, source);
+        }
+      }, UI.timeZone());
+    }
     function initialize() {
       return initialization ||= initializeStorage();
     }
@@ -126,7 +312,24 @@
     function paragraph(parent, heading, value) { if (!value) return; text(parent, "h4", heading); text(parent, "p", value, "warning-text"); }
     function render() {
       if (!dialog.open) return;
-      const state = controller.state, freshness = C.freshness(state.health, controller.now());
+      const isUK = region.id === UK;
+      historyButton.hidden = !isUK;
+      if (ukLinks) ukLinks.hidden = !isUK;
+      if (historyNote) historyNote.hidden = isUK;
+      if (sourceLinks) sourceLinks.hidden = isUK;
+      if (delay) delay.hidden = isUK;
+      const source = C.getSource(isUK ? ID : region.id);
+      $("warningAttribution").textContent = source.attribution;
+      if (!isUK) {
+        if (sourceLinks && sourceLinks.dataset.source !== source.id) {
+          worldSource(sourceLinks, source);
+          sourceLinks.dataset.source = source.id;
+        }
+        if (delay) delay.textContent = source.delayNotice || "";
+        renderWorld();
+        return;
+      }
+      const state = controller.state;
       refresh.disabled = state.loading || demo;
       $("warningHistory").disabled = demo;
 
@@ -141,7 +344,7 @@
         $("warningStorageStatus").textContent='Public summaries are not saved on this device. They do not include warning areas or per-warning issue and expiry times. A summary disappearing does not mean the warning was cancelled.';
         UI.sourceStatus('warningsButton',s);
         const records=s.records.filter(r=>UI.matches(r,collection.filter())).sort((a,b)=>levelRank[a.domainPayload.badge]-levelRank[b.domainPayload.badge]);
-        collection.summary?.(records.length,s.records.length);
+        collection.summary?.(records.length,s.records.length,s);
         UI.keyed(list,records.slice(0,collection.limit()),(parent,r)=>{
           const p=r.domainPayload,card=text(parent,'article','','warning-card');card.dataset.level=p.badge;
           text(card,'span',weatherName(p.badge),'warning-badge');text(card,'h3',p.title);
@@ -152,7 +355,7 @@
         return;
       }
       const all = visibleWarnings(state.records, controller.now()), records = all.filter(r=>UI.matches(r,collection.filter()));
-      if (!collection.isHistory?.()) collection.summary?.(records.length,all.length);
+      if (!collection.isHistory?.()) collection.summary?.(records.length,all.length,state);
       UI.sourceStatus("warningsButton",state);
       status.textContent = UI.healthMessage(state,controller.now(),"issued warnings",all.length);
       if (state.storageError) document.getElementById('warningStatus').textContent += ' Saved history is unavailable.';
@@ -189,9 +392,24 @@
         });
       },JSON.stringify(getLocation()));
     }
-    async function poll() { if (demo || document.hidden || !dialog.open) return; await initialize(); if (dialog.open && !document.hidden) {await controller.refresh();if(controller.state.configured===false && dialog.open)await summaries.refresh();} }
-    $("warningsButton").addEventListener("click", () => { dialog.showModal(); render(); poll(); clearInterval(timer); timer = setInterval(poll, 60000); });
-    refresh.addEventListener("click", poll);
+    async function poll(force = false) {
+      if (demo || document.hidden || !dialog.open) return;
+      if (region.id !== UK) {
+        const active = worldController(region.id);
+        if (force || active.now() >= active.state.retryAt) await active.refresh();
+        return;
+      }
+      await initialize();
+      if (dialog.open && !document.hidden && region.id === UK) {
+        await controller.refresh();
+        if (controller.state.configured === false && dialog.open && region.id === UK) await summaries.refresh();
+      }
+    }
+    $("warningsButton").addEventListener("click", () => {
+      dialog.showModal();
+      chooseRegion(regionFor(getLocation));
+    });
+    refresh.addEventListener("click", () => poll(true));
     $("warningHistory").addEventListener("click", async () => {
       const archive = $("warningArchive"); archive.replaceChildren();
       await initialize();
@@ -216,5 +434,9 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden && dialog.open) poll(); });
     return controller;
   }
-  globalThis.StormtraceWarnings = { WarningController, visibleWarnings, validBatch, ukDate, mountWarnings };
+  globalThis.StormtraceWarnings = {
+    WarningController, visibleWarnings, validBatch, ukDate, mountWarnings, regionFor, regionSelector,
+    worldController, worldObservers, worldRecords, worldColour, worldTimes, worldDetails, worldSource,
+    worldBatch, delayNotice, sourceLink
+  };
 })();

@@ -33,6 +33,12 @@ server_responding() {
   curl -fsS --max-time 1 "$APP_URL/api/health" >/dev/null 2>&1
 }
 
+# After an update the service of the version before may still be watching. What it saw and announced goes to the new one
+# through this script's memory, never through a file: it says where you are.
+watch_request() {
+  printf '%s' "$1" | curl -fsS --max-time 4 -H 'Content-Type: application/json' --data-binary @- "$APP_URL/api/watch" 2>/dev/null
+}
+
 configure_webkit_rendering() {
   local device_dir device_class vendor_id
   local has_amd_gpu=0
@@ -141,6 +147,7 @@ fi
 refresh_launcher_icon
 
 if ! server_ready; then
+  WATCHED=$(watch_request '{"action":"hold"}') || WATCHED=""
   if systemctl --user is-active --quiet stormtrace-receiver.service 2>/dev/null || server_responding; then
     if ! stop_managed_server; then
       notify_error "Another process is using Stormtrace's port 4177. Stop it, then select the bar icon again."
@@ -165,6 +172,9 @@ if ! server_ready; then
     server_ready && break
     sleep 0.1
   done
+  if [[ $WATCHED == "{"* ]]; then
+    watch_request "{\"action\":\"inherit\",\"state\":$WATCHED}" >/dev/null || true
+  fi
 fi
 
 if ! server_ready; then

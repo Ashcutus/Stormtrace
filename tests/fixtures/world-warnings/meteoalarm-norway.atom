@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+  <link type="application/atom+xml" rel="self" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-norway"/>
+  <link type="text/html" rel="alternate" href="https://meteoalarm.org"/>
+  <rights>Copyright © 2026 MeteoAlarm.Org. Licensed under terms equivalent to CC BY 4.0, with additional requirements for redistributing outlined in our Terms and Conditions.</rights>
+  <generator>MeteoAlarm Producer Server</generator>
+  <logo>https://feeds.meteoalarm.org/images/logo.svg</logo>
+  <author>
+    <name>meteoalarm.org</name>
+    <uri>https://meteoalarm.org</uri>
+    <email>meteoalarm@geosphere.at</email>
+  </author>
+  <id>tag:meteoalarm.org,2021-02-19:NO</id>
+  <title>MeteoAlarm - Alerting Europe for Extreme Weather</title>
+  <updated>2026-12-28T19:35:10.932355Z</updated>
+  <entry>
+    <cap:polygon>62.9098,6.4757 62.909716,6.475455 62.9098,6.4753 62.909842,6.475423 62.921072,6.454767 62.847721,6.231332 62.84766,6.23117 62.847585,6.231013 62.702674,5.959847 62.70266,5.959819 62.611002,5.774338 62.479345,5.504358 62.479323,5.504308 62.360463,5.222473 62.351,5.2447 62.351,5.2447 62.2653,5.446 62.3503,5.5728 62.4798,5.9487 62.5772,6.0692 62.638,6.1522 62.6852,6.2533 62.7767,6.4592 62.8382,6.6072 62.9098,6.4757 62.9098,6.4757</cap:polygon>
+    <link title="Stad - Ona" href="https://meteoalarm.org?polygon=f65540e1-4f14-402d-8b1a-7a4d8aee500f,1,0,1" hreflang="en"/>
+    <cap:areaDesc>Stad - Ona</cap:areaDesc>
+    <cap:event>Gale</cap:event>
+    <cap:sent>2026-12-28T15:22:36+00:00</cap:sent>
+    <cap:expires>2026-12-29T12:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-28T12:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.578.0.20261228151852.067</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/f65540e1-4f14-402d-8b1a-7a4d8aee500f"/>
+    <link title="Norway" rel="related" href="https://meteoalarm.org?region=NO" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:22:36Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/f65540e1-4f14-402d-8b1a-7a4d8aee500f?index_info=1&amp;index_area=0&amp;index_polygon=1</id>
+    <title>Yellow Wind Warning issued for Norway - Stad - Ona</title>
+    <updated>2026-12-28T15:22:36Z</updated>
+  </entry>
+  <entry>
+    <cap:polygon>62.2653,5.446 62.351,5.2447 62.351,5.2447 62.360463,5.222473 62.360357,5.222224 62.360306,5.222111 62.250022,5.000045 62.250002,4.999999 62.249995,4.999928 62.249968,4.999755 62.249927,4.999584 62.24987,4.999417 62.2498,4.999257 62.217495,4.933827 62.217408,4.933669 62.217307,4.93352 62.217193,4.93338 62.217067,4.933251 62.216829,4.933028 62.201,5.0323 62.201,5.0323 62.1837,5.1408 62.2653,5.446 62.2653,5.446</cap:polygon>
+    <link title="Stad - Ona" href="https://meteoalarm.org?polygon=f65540e1-4f14-402d-8b1a-7a4d8aee500f,1,0,0" hreflang="en"/>
+    <cap:areaDesc>Stad - Ona</cap:areaDesc>
+    <cap:event>Gale</cap:event>
+    <cap:sent>2026-12-28T15:22:36+00:00</cap:sent>
+    <cap:expires>2026-12-29T12:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-28T12:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.578.0.20261228151852.067</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/f65540e1-4f14-402d-8b1a-7a4d8aee500f"/>
+    <link title="Norway" rel="related" href="https://meteoalarm.org?region=NO" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:22:36Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/f65540e1-4f14-402d-8b1a-7a4d8aee500f?index_info=1&amp;index_area=0&amp;index_polygon=0</id>
+    <title>Yellow Wind Warning issued for Norway - Stad - Ona</title>
+    <updated>2026-12-28T15:22:36Z</updated>
+  </entry>
+  <entry>
+    <cap:polygon>62.201,5.0323 62.201,5.0323 62.216829,4.933028 62.041549,4.769237 62.034,4.8643 62.034,4.8643 62.0217,5.0192 62.1837,5.1408 62.201,5.0323 62.201,5.0323</cap:polygon>
+    <link title="Bulandet - Stad" href="https://meteoalarm.org?polygon=e1262ac6-09b5-4638-a449-9535e779c6e0,1,0,1" hreflang="en"/>
+    <cap:areaDesc>Bulandet - Stad</cap:areaDesc>
+    <cap:event>Gale</cap:event>
+    <cap:sent>2026-12-28T15:15:11+00:00</cap:sent>
+    <cap:expires>2026-12-29T15:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-27T21:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.578.0.20261228151058.049</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/e1262ac6-09b5-4638-a449-9535e779c6e0"/>
+    <link title="Norway" rel="related" href="https://meteoalarm.org?region=NO" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:15:11Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/e1262ac6-09b5-4638-a449-9535e779c6e0?index_info=1&amp;index_area=0&amp;index_polygon=1</id>
+    <title>Yellow Wind Warning issued for Norway - Bulandet - Stad</title>
+    <updated>2026-12-28T15:15:11Z</updated>
+  </entry>
+  <entry>
+    <cap:polygon>61.303733,4.452344 61.303539,4.452336 61.297115,4.452389 61.298,4.4903 61.3027,4.6917 61.4032,4.7402 61.5632,4.7767 61.7027,4.8447 62.0217,5.0192 62.034,4.8643 62.041549,4.769237 62.039524,4.767344 62.039393,4.767232 62.039252,4.767132 62.039104,4.767044 61.741849,4.607496 61.631,4.548 61.522818,4.516367 61.304116,4.452416 61.303927,4.452371 61.303733,4.452344 61.303733,4.452344</cap:polygon>
+    <link title="Bulandet - Stad" href="https://meteoalarm.org?polygon=e1262ac6-09b5-4638-a449-9535e779c6e0,1,0,0" hreflang="en"/>
+    <cap:areaDesc>Bulandet - Stad</cap:areaDesc>
+    <cap:event>Gale</cap:event>
+    <cap:sent>2026-12-28T15:15:11+00:00</cap:sent>
+    <cap:expires>2026-12-29T15:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-27T21:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.578.0.20261228151058.049</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/e1262ac6-09b5-4638-a449-9535e779c6e0"/>
+    <link title="Norway" rel="related" href="https://meteoalarm.org?region=NO" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T15:15:11Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-norway/e1262ac6-09b5-4638-a449-9535e779c6e0?index_info=1&amp;index_area=0&amp;index_polygon=0</id>
+    <title>Yellow Wind Warning issued for Norway - Bulandet - Stad</title>
+    <updated>2026-12-28T15:15:11Z</updated>
+  </entry>
+</feed>

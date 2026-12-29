@@ -34,6 +34,7 @@ function element() {
     click() {this.listeners.click?.({target:this});},
     focus() {this.focused=true;},
     append() {},
+    replaceChildren() {},
     remove() {},
     querySelectorAll: () => [],
     get textContent() { return value; },
@@ -127,7 +128,7 @@ export function loadApp({ clockError = 0, search = "", indexedDB, keyRange, stor
   vm.runInContext(readFileSync(new URL("../../core/history.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/registry.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/lightning.js", import.meta.url), "utf8"), context);
-  for (const file of ["core/clock.js", "core/lightning.js", "providers/satellite-lightning.js", "client/lightning-feed.js"]) vm.runInContext(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"), context);
+  for (const file of ["core/clock.js", "core/lightning.js", "core/lightning-feed.js", "core/hazard-alerts.js", "core/watch.js", "core/storm-track.js", "core/rain-nowcast.js", "core/outlook.js", "providers/satellite-lightning.js", "client/lightning-feed.js", "client/watch.js"]) vm.runInContext(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/geocoding.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../platform/browser.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../platform/strike-cache.js", import.meta.url), "utf8"), context);

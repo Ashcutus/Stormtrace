@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+  <link type="application/atom+xml" rel="self" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-germany"/>
+  <link type="text/html" rel="alternate" href="https://meteoalarm.org"/>
+  <rights>Copyright © 2026 MeteoAlarm.Org. Licensed under terms equivalent to CC BY 4.0, with additional requirements for redistributing outlined in our Terms and Conditions.</rights>
+  <generator>MeteoAlarm Producer Server</generator>
+  <logo>https://feeds.meteoalarm.org/images/logo.svg</logo>
+  <author>
+    <name>meteoalarm.org</name>
+    <uri>https://meteoalarm.org</uri>
+    <email>meteoalarm@geosphere.at</email>
+  </author>
+  <id>tag:meteoalarm.org,2021-02-19:DE</id>
+  <title>MeteoAlarm - Alerting Europe for Extreme Weather</title>
+  <updated>2026-12-28T21:35:22.066012Z</updated>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE093</value>
+    </cap:geocode>
+    <link title="Kreis Harz - Bergland (Oberharz)" href="https://meteoalarm.org?geocode=EMMA_ID:DE093" hreflang="en"/>
+    <cap:areaDesc>Kreis Harz - Bergland (Oberharz)</cap:areaDesc>
+    <cap:event>violent storm gusts</cap:event>
+    <cap:sent>2026-12-27T14:53:00+00:00</cap:sent>
+    <cap:expires>2026-12-28T07:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-28T01:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Severe</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1798383180000.d0b599f3-2d92-448c-a5a8-931b97bf487a.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/226705a8-5ac1-44fc-bf11-a6227f8e98a3"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-27T14:53:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/226705a8-5ac1-44fc-bf11-a6227f8e98a3?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Red Wind Warning issued for Germany - Kreis Harz - Bergland (Oberharz)</title>
+    <updated>2026-12-27T14:53:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE281</value>
+    </cap:geocode>
+    <link title="Kreis Waldshut" href="https://meteoalarm.org?geocode=EMMA_ID:DE281" hreflang="en"/>
+    <cap:areaDesc>Kreis Waldshut</cap:areaDesc>
+    <cap:event>gale-force gusts</cap:event>
+    <cap:sent>2026-12-28T18:42:00+00:00</cap:sent>
+    <cap:expires>2026-12-28T18:42:00+00:00</cap:expires>
+    <cap:onset>2026-12-27T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1798483320000.04636318-63e5-4393-98e6-08960735428d.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ab81459f-0e67-4666-afa7-fbb4c8158cb8"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T18:42:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ab81459f-0e67-4666-afa7-fbb4c8158cb8?index_info=1&amp;index_area=6&amp;index_geocode=0</id>
+    <title>Orange Wind Warning issued for Germany - Kreis Waldshut</title>
+    <updated>2026-12-28T18:42:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE035</value>
+    </cap:geocode>
+    <link title="Kreis Breisgau-Hochschwarzwald und Stadt Freiburg" href="https://meteoalarm.org?geocode=EMMA_ID:DE035" hreflang="en"/>
+    <cap:areaDesc>Kreis Breisgau-Hochschwarzwald und Stadt Freiburg</cap:areaDesc>
+    <cap:event>gale-force gusts</cap:event>
+    <cap:sent>2026-12-28T18:42:00+00:00</cap:sent>
+    <cap:expires>2026-12-28T18:42:00+00:00</cap:expires>
+    <cap:onset>2026-12-27T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1798483320000.04636318-63e5-4393-98e6-08960735428d.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ab81459f-0e67-4666-afa7-fbb4c8158cb8"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T18:42:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ab81459f-0e67-4666-afa7-fbb4c8158cb8?index_info=1&amp;index_area=5&amp;index_geocode=0</id>
+    <title>Orange Wind Warning issued for Germany - Kreis Breisgau-Hochschwarzwald und Stadt Freiburg</title>
+    <updated>2026-12-28T18:42:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE055</value>
+    </cap:geocode>
+    <link title="Kreis Rostock - Küste" href="https://meteoalarm.org?geocode=EMMA_ID:DE055" hreflang="en"/>
+    <cap:areaDesc>Kreis Rostock - Küste</cap:areaDesc>
+    <cap:event>wind gusts</cap:event>
+    <cap:sent>2026-12-28T17:46:00+00:00</cap:sent>
+    <cap:expires>2026-12-29T23:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-29T03:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1798479960000.4c33d375-5e72-4c77-bc94-39465ad68196.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/11495c2b-3c82-4146-920a-263389f0b3b2"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T17:46:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/11495c2b-3c82-4146-920a-263389f0b3b2?index_info=1&amp;index_area=3&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for Germany - Kreis Rostock - Küste</title>
+    <updated>2026-12-28T17:46:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE052</value>
+    </cap:geocode>
+    <link title="Kreis Vorpommern-Rügen - Insel Rügen" href="https://meteoalarm.org?geocode=EMMA_ID:DE052" hreflang="en"/>
+    <cap:areaDesc>Kreis Vorpommern-Rügen - Insel Rügen</cap:areaDesc>
+    <cap:event>wind gusts</cap:event>
+    <cap:sent>2026-12-28T17:46:00+00:00</cap:sent>
+    <cap:expires>2026-12-29T23:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-29T03:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1798479960000.4c33d375-5e72-4c77-bc94-39465ad68196.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/11495c2b-3c82-4146-920a-263389f0b3b2"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T17:46:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/11495c2b-3c82-4146-920a-263389f0b3b2?index_info=1&amp;index_area=2&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for Germany - Kreis Vorpommern-Rügen - Insel Rügen</title>
+    <updated>2026-12-28T17:46:00Z</updated>
+  </entry>
+</feed>

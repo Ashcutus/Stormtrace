@@ -427,3 +427,20 @@ test('radar panel draws a Canadian frame only after both its coverage mask and p
     assert.deepEqual(elements.radarLegend.children[0].classList.added, ['vertical']);
   } finally { if (elements.radarPanel.hidden === false) elements.radarButton.listeners.click(); Object.assign(globalThis, original); }
 });
+
+test('radar starts at the region of the saved place, and remembers the one that was chosen',async(t)=>{
+  const make=()=>({listeners:{},style:{setProperty(){}},classList:{add(){},remove(){}},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){},append(){},replaceChildren(){}});
+  const saved={document:globalThis.document,L:globalThis.L};t.after(()=>Object.assign(globalThis,saved));
+  const map={createPane(){},getPane:()=>({style:{}}),removeLayer(){}},stored={},storage={getItem:(key)=>stored[key]??null,setItem(key,value){stored[key]=value;}};
+  const open=(place)=>{
+    const elements={},asked=[],options=['metoffice-radar','opera-radar','eccc-rain','noaa-conus','eccc-snow'].map((value)=>({value}));globalThis.L={};
+    globalThis.document={hidden:false,getElementById:id=>elements[id]??={...make(),value:id==='radarSource'?'metoffice-radar':'',options},addEventListener(){},createElement:make};
+    globalThis.StormtraceRadar.mountRadar({map,place,storage,demo:true,fetch:async(url)=>{asked.push(url);throw new Error('offline');}});return elements;
+  };
+  const florida={lat:27.95,lon:-82.46};assert.equal(open(()=>florida).radarSource.value,'noaa-conus');assert.equal(open(()=>({lat:52.5,lon:13.4})).radarSource.value,'opera-radar');
+  assert.equal(open(()=>null).radarSource.value,'metoffice-radar');assert.equal(open(()=>({lat:-33.9,lon:18.4})).radarSource.value,'metoffice-radar','no radar pictures there');
+  // The place can be set after the start; the region follows until one is chosen.
+  let place=null;const later=open(()=>place);place=florida;later.radarButton.listeners.click();assert.equal(later.radarSource.value,'noaa-conus');
+  later.radarSource.value='eccc-snow';later.radarSource.listeners.change();later.radarButton.listeners.click();assert.equal(open(()=>florida).radarSource.value,'eccc-snow');
+  stored['stormtrace:radar-source']='<b>';assert.equal(open(()=>florida).radarSource.value,'noaa-conus');
+});

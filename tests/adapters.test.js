@@ -137,6 +137,12 @@ app._on_delete_event(app.window, None); assert notices == ["stormtrace-backgroun
 said("quit"); assert ended == [1, 1]
 said("keep-watching:off"); app._on_delete_event(app.window, None); assert ended == [1, 1, 1]
 said("keep-watching:maybe"); assert app.keep_watching is False
+# A service that can watch by itself: the window really goes, and says so once.
+app._begin_exit = lambda watch=False: ended.append(watch); (home / "background-explained").unlink(); notices.clear(); ended.clear(); app.window.visible = True
+said("keep-watching:on"); said("keep-watching:service"); assert app.keep_watching and app.service_watches
+app._on_delete_event(app.window, None); app._on_delete_event(app.window, None); assert ended == [True, True] and app.window.visible and notices == ["stormtrace-background"]
+said("quit"); assert ended[-1] is False, "Exit stops everything"
+said("keep-watching:on"); assert not app.service_watches; said("keep-watching:off"); app._on_delete_event(app.window, None); assert ended[-1] is False
 # Leaving for real: the window goes when the page has saved, or cannot answer, or after four seconds.
 def leaving(taken):
     one = S.StormtraceApplication("http://127.0.0.1:4999"); one.window = types.SimpleNamespace(destroy=lambda: gone.append("window")); one.quit = lambda: gone.append("quit"); gone.clear(); asked.clear()
@@ -151,6 +157,7 @@ one = leaving(True); assert gone == [], "still saving"; S.StormtraceApplication.
 leaving(False); assert gone == ["window", "quit"], "a page without a listener"
 leaving(None); assert gone == ["window", "quit"], "a page that did not load"
 leaving(True); assert gone == [] and timers[-1]() is False and gone == ["window", "quit"], "a page that never answers"
+assert "watch: false" in asked[0][0]
 # With the usual address the local service is stopped as well (a stand-in here), and the window waits for both, in either order.
 S.StormtraceApplication._manages_default_service = lambda _self: True
 one = leaving(True); one._exit_step_done("page"); assert gone == [], "still stopping"; one._on_service_stopped(types.SimpleNamespace(wait_finish=lambda _r: None), None); assert gone == ["window", "quit"]
@@ -162,7 +169,7 @@ def permission(uri):
     said_yes = []; ask = Ask(); ask.allow = lambda: said_yes.append(True); ask.deny = lambda: said_yes.append(False)
     app.web_view = types.SimpleNamespace(get_uri=lambda: uri); assert app._on_permission_request(app.web_view, ask) is True; return said_yes
 assert permission("http://127.0.0.1:4999/") == [True] and permission("https://evil.example/") == [False] and permission(None) == [False]
-app.web_view = types.SimpleNamespace(get_uri=lambda: "https://evil.example/"); said("keep-watching:on"); assert app.keep_watching is False; said("quit"); assert ended == [1, 1, 1]; app.web_view = own
+before = len(ended); app.web_view = types.SimpleNamespace(get_uri=lambda: "https://evil.example/"); said("keep-watching:on"); assert app.keep_watching is False; said("quit"); assert len(ended) == before; app.web_view = own; said("quit"); assert len(ended) == before + 1
 kinds = types.SimpleNamespace(NAVIGATION_ACTION="nav", NEW_WINDOW_ACTION="new", RESPONSE="response"); repo.WebKit2.PolicyDecisionType = kinds; repo.WebKit2.NavigationType = types.SimpleNamespace(LINK_CLICKED="link", OTHER="other")
 opened = []; repo.Gio.AppInfo = types.SimpleNamespace(launch_default_for_uri=lambda uri, _c: opened.append(uri))
 def going(uri, how="other", kind="nav"):

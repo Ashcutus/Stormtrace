@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+  <link type="application/atom+xml" rel="self" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-israel"/>
+  <link type="text/html" rel="alternate" href="https://meteoalarm.org"/>
+  <rights>Copyright © 2026 MeteoAlarm.Org. Licensed under terms equivalent to CC BY 4.0, with additional requirements for redistributing outlined in our Terms and Conditions.</rights>
+  <generator>MeteoAlarm Producer Server</generator>
+  <logo>https://feeds.meteoalarm.org/images/logo.svg</logo>
+  <author>
+    <name>meteoalarm.org</name>
+    <uri>https://meteoalarm.org</uri>
+    <email>meteoalarm@geosphere.at</email>
+  </author>
+  <id>tag:meteoalarm.org,2021-02-19:IL</id>
+  <title>MeteoAlarm - Alerting Europe for Extreme Weather</title>
+  <updated>2026-12-28T21:35:11.923175Z</updated>
+  <entry>
+    <cap:polygon>32.55460249,34.76002585 32.54809375,34.90175258 32.53573688,34.89822756 32.50204554,34.8886165 32.47824044,34.88593681 32.28422551,34.8334535 32.26910843,34.82936416 32.20089717,34.8046875 32.12913316,34.78386014 32.05717134,34.75379761 32.05289925,34.74650284 32.00780154,34.73129662 31.97016349,34.71860569 31.9181786,34.68869906 31.85243066,34.65992935 31.93965631,34.47905253 32.02198252,34.51996666 32.08814809,34.54895146 32.12439226,34.5601488 32.14785558,34.57171962 32.16796771,34.58507872 32.27089322,34.62010515 32.33006283,34.64022055 32.49870592,34.68436813 32.55744207,34.69793194 32.55460249,34.76002585</cap:polygon>
+    <link title="Sea - Center" href="https://meteoalarm.org?polygon=52004a71-a00d-4110-aa53-a8efc72a558e,0,16,0" hreflang="en"/>
+    <cap:areaDesc>Sea - Center</cap:areaDesc>
+    <cap:event>THUNDERSTORM</cap:event>
+    <cap:sent>2026-12-28T04:17:33+00:00</cap:sent>
+    <cap:expires>2026-12-28T08:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T04:17:33+00:00</cap:effective>
+    <cap:onset>2026-12-28T04:17:00+00:00</cap:onset>
+    <cap:certainty>Observed</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.376.0.261228061733.60350</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-israel/52004a71-a00d-4110-aa53-a8efc72a558e"/>
+    <link title="Israel" rel="related" href="https://meteoalarm.org?region=IL" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T04:17:33Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-israel/52004a71-a00d-4110-aa53-a8efc72a558e?index_info=0&amp;index_area=16&amp;index_polygon=0</id>
+    <title>Orange Thunderstorm Warning issued for Israel - Sea - Center</title>
+    <updated>2026-12-28T04:17:33Z</updated>
+  </entry>
+<entry>
+    <cap:polygon>32.55460249,34.76002585 32.54809375,34.90175258 32.53573688,34.89822756 32.50204554,34.8886165 32.47824044,34.88593681 32.28422551,34.8334535 32.26910843,34.82936416 32.20089717,34.8046875 32.12913316,34.78386014 32.05717134,34.75379761 32.05289925,34.74650284 32.00780154,34.73129662 31.97016349,34.71860569 31.9181786,34.68869906 31.85243066,34.65992935 31.93965631,34.47905253 32.02198252,34.51996666 32.08814809,34.54895146 32.12439226,34.5601488 32.14785558,34.57171962 32.16796771,34.58507872 32.27089322,34.62010515 32.33006283,34.64022055 32.49870592,34.68436813 32.55744207,34.69793194 32.55460249,34.76002585</cap:polygon>
+    <link title="Sea - Center" href="https://meteoalarm.org?polygon=f41688d9-c654-4ad6-a8d3-4f9f7e7cf22d,0,18,0" hreflang="en"/>
+    <cap:areaDesc>Sea - Center</cap:areaDesc>
+    <cap:event>THUNDERSTORM</cap:event>
+    <cap:sent>2026-12-28T11:38:23+00:00</cap:sent>
+    <cap:expires>2026-12-28T16:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-28T11:38:23+00:00</cap:effective>
+    <cap:onset>2026-12-28T12:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.376.0.261228133823.60362</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-israel/f41688d9-c654-4ad6-a8d3-4f9f7e7cf22d"/>
+    <link title="Israel" rel="related" href="https://meteoalarm.org?region=IL" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-28T11:38:23Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-israel/f41688d9-c654-4ad6-a8d3-4f9f7e7cf22d?index_info=0&amp;index_area=18&amp;index_polygon=0</id>
+    <title>Yellow Thunderstorm Warning issued for Israel - Sea - Center</title>
+    <updated>2026-12-28T11:38:23Z</updated>
+  </entry>
+</feed>

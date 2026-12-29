@@ -15,11 +15,14 @@ import { MetOfficeWarningsProvider } from "./providers/metoffice-warnings.js";
 
 import { clockOffset } from "./providers/clock.js";
 import { sanitizeDiagnostics } from "./platform/diagnostics.js";
-import { sanitizeBarStatus, currentBarAlert } from "./platform/bar-status.js";
+import { sanitizeBarStatus, currentBarAlert, sanitizeGlance, currentGlance } from "./platform/bar-status.js";
+import { RainWatch } from "./platform/rain-watch.js";
+import { Watcher, createLightningProviders, readWatchSettings } from "./platform/watcher.js";
+import { createNotifier } from "./platform/notify.js";
 const mapOverlays = new MapOverlayProvider();
 const diagnosticsEnabled = process.env.STORMTRACE_DIAGNOSTICS === "1";
 let diagnosticsSample = null;
-let barAlert = null;
+let barAlert = null, barGlance = null;
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const HOST = process.env.STORMTRACE_HOST || "127.0.0.1";
 const PORT = Number(process.env.STORMTRACE_PORT || 4177);
@@ -42,11 +45,22 @@ const contentTypes = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
-export function createStormtraceServer({ clock = clockOffset, hazardProviders = Object.fromEntries(PUBLIC_HAZARD_IDS.map((id) => [id, new PublicHazardProvider({ id, worker: previous => publicHazardWorker(ROOT, id, previous) })])), publicRadarProviders = Object.fromEntries(['opera-radar', 'noaa-conus', 'noaa-alaska', 'noaa-hawaii', 'noaa-carib', 'noaa-guam', 'noaa-ptype-conus', 'noaa-ptype-alaska', 'noaa-ptype-hawaii', 'noaa-ptype-carib', 'noaa-ptype-guam', 'eccc-rain', 'eccc-snow', 'eccc-ptype'].map((source) => [source, new RadarResourceProvider({ id: core.radarProviderId(source), source, worker: (operation, key) => radarWorker(ROOT, operation, key, source) })])), earthquakesProvider = new USGSEarthquakeProvider(), floodsProvider = new EnglandFloodProvider(), radarProvider = new MetOfficeRadarProvider({ worker: (operation, key) => radarWorker(ROOT, operation, key) }), warningsProvider = new MetOfficeWarningsProvider({ apiKey: readLocalSetting(ROOT, "METOFFICE_WARNINGS_API_KEY"), log: (entry) => console.info(JSON.stringify(entry)) }), radarSetup = null } = {}) {
+export function createStormtraceServer({ clock = clockOffset, hazardProviders = Object.fromEntries(PUBLIC_HAZARD_IDS.map((id) => [id, new PublicHazardProvider({ id, worker: previous => publicHazardWorker(ROOT, id, previous) })])), publicRadarProviders = Object.fromEntries(['opera-radar', 'noaa-conus', 'noaa-alaska', 'noaa-hawaii', 'noaa-carib', 'noaa-guam', 'noaa-ptype-conus', 'noaa-ptype-alaska', 'noaa-ptype-hawaii', 'noaa-ptype-carib', 'noaa-ptype-guam', 'eccc-rain', 'eccc-snow', 'eccc-ptype'].map((source) => [source, new RadarResourceProvider({ id: core.radarProviderId(source), source, worker: (operation, key) => radarWorker(ROOT, operation, key, source) })])), earthquakesProvider = new USGSEarthquakeProvider(), floodsProvider = new EnglandFloodProvider(), radarProvider = new MetOfficeRadarProvider({ worker: (operation, key) => radarWorker(ROOT, operation, key) }), warningsProvider = new MetOfficeWarningsProvider({ apiKey: readLocalSetting(ROOT, "METOFFICE_WARNINGS_API_KEY"), log: (entry) => console.info(JSON.stringify(entry)) }), radarSetup = null, watcher = null, rain = null } = {}) {
   // A finished setup clears radar caches so the new decoder is used straight away.
   radarSetup ||= new RadarSetup({ root: ROOT, onDone: () => [radarProvider, ...Object.values(publicRadarProviders)].forEach((provider) => provider.invalidate?.()) });
+  rain ||= new RainWatch({ providers: { "metoffice-radar": radarProvider, ...publicRadarProviders }, now: () => watcher.now() });
+  watcher ||= new Watcher({
+    rain, askClock: clock,
+    providers: (options) => createLightningProviders({ root: ROOT, ...options }), notify: createNotifier({ root: ROOT }),
+    sources: {
+      warnings: (id) => hazardProviders[id].current(),
+      floods: () => floodsProvider.current(),
+      floodArea: async (id) => (await mapOverlays.flood(id)).features.map((feature) => feature.geometry),
+      quakes: () => earthquakesProvider.current(),
+    },
+  });
   return createServer((request, response) => {
-    handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, clock).catch((error) => {
+    handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, watcher, rain, clock).catch((error) => {
       console.error(`Request failed: ${error.message}`);
       if (!response.headersSent) json(response, 500, { error: "Internal server error" });
       else response.destroy();
@@ -54,7 +68,7 @@ export function createStormtraceServer({ clock = clockOffset, hazardProviders = 
   });
 }
 
-async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, clock) {
+async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, watcher, rain, clock) {
   // Another website can point its own name at this computer; only this computer's names are answered. The header itself
   // decides: an address such as //127.0.0.1/ brings a host of its own, which would hide the name that was really used.
   const { host } = request.headers;
@@ -77,14 +91,31 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
   }
   if (url.pathname === "/api/bar-status") {
     if (request.method !== "POST") return json(response, 405, {});
-    // Same-origin window only; a cross-site page always sends a foreign Origin.
-    if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return json(response, 403, {});
-    if (!String(request.headers["content-type"] || "").startsWith("application/json")) return json(response, 415, {});
-    let body = "";
-    for await (const chunk of request) { body += chunk; if (body.length > 2048) return json(response, 413, {}); }
-    try { barAlert = sanitizeBarStatus(JSON.parse(body)); }
+    const { status, value } = await readOwnJson(request, 8192);
+    if (status) return json(response, status, {});
+    try { const alert = sanitizeBarStatus(value), glance = sanitizeGlance(value?.glance); barAlert = alert; barGlance = glance; }
     catch { return json(response, 400, {}); }
     return json(response, 200, { alert: currentBarAlert(barAlert) });
+  }
+  if (url.pathname === "/api/watch") {
+    if (!["GET", "HEAD", "POST"].includes(request.method)) return json(response, 405, {});
+    if (request.method !== "POST") return json(response, 200, watcher.snapshot());
+    // A day of lightning can come along when an update replaces the service.
+    const { status, value } = await readOwnJson(request, 12_000_000);
+    if (status) return json(response, status, {});
+    if (!["hold", "release", "inherit"].includes(value?.action)) return json(response, 400, {});
+    if (value.action === "inherit") return json(response, 200, watcher.inherit(value.state));
+    if (value.action === "release") return json(response, 200, watcher.release(value));
+    await watcher.settle();
+    return json(response, 200, watcher.hold(value));
+  }
+  if (url.pathname === "/api/rain") {
+    if (request.method !== "POST") return json(response, 405, {});
+    // The place stays on this computer: only whole radar pictures are asked for, and nothing is written down.
+    const { status, value } = await readOwnJson(request, 1000);
+    if (status) return json(response, status, {});
+    const { place } = readWatchSettings(value);
+    return place ? json(response, 200, await rain.check(place)) : json(response, 400, {});
   }
   if (url.pathname === "/api/health") {
     return json(response, 200, {
@@ -94,7 +125,8 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
       root: ROOT,
       pid: process.pid,
       historyProvider: Boolean(API_KEY),
-      alert: currentBarAlert(barAlert),
+      watch: watcher.snapshot(),
+      ...barSummary(watcher),
     });
   }
 
@@ -113,7 +145,7 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
   if (url.pathname === "/api/radar/setup") {
     if (request.method === "POST") {
       if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return json(response, 403, {});
-      if (!String(request.headers["content-type"] || "").startsWith("application/json")) return json(response, 415, {});
+      if (!isJson(request)) return json(response, 415, {});
       return json(response, 202, radarSetup.start());
     }
     return json(response, 200, radarSetup.snapshot());
@@ -261,6 +293,25 @@ async function checkForUpdate(response) {
       error: "The published version could not be checked right now.",
     });
   }
+}
+
+const isJson = (request) => String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() === "application/json";
+/** The body of a request from this app's own window: a page elsewhere always sends a foreign Origin. */
+async function readOwnJson(request, limit) {
+  if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return { status: 403 };
+  if (!isJson(request)) return { status: 415 };
+  const chunks = []; let size = 0;
+  for await (const chunk of request) { size += chunk.length; if (size > limit) return { status: 413 }; chunks.push(chunk); }
+  try { return { value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }; } catch { return { status: 400 }; }
+}
+
+/** What the bar shows: from the open window, or from the background watch while the window is closed. */
+function barSummary(watcher) {
+  const watching = watcher.snapshot().mode === "background";
+  // Until the first files arrive, what the window said last still holds.
+  const alert = watching ? watcher.alert() || (watcher.starting ? currentBarAlert(barAlert) : null) : currentBarAlert(barAlert);
+  // For the first few seconds the closed window still knows more than the service does.
+  return { alert, glance: watching ? (watcher.starting && currentGlance(barGlance)) || watcher.glance() : currentGlance(barGlance) };
 }
 
 function json(response, status, body) {

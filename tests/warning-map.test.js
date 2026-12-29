@@ -5,6 +5,7 @@ import C from '../core/index.js';
 import '../client/presentation.js';
 import '../client/warnings.js';
 import '../client/public-hazards.js';
+import '../client/base-map.js';
 import '../client/warning-map.js';
 
 const now = Date.now();
@@ -40,11 +41,13 @@ test('warning list entries carry official colours, highlight their map area and 
   t.after(() => Object.assign(globalThis, old));
   globalThis.document = { hidden: false, getElementById: get, createElement: (tag) => new Element(tag), addEventListener() {} };
   globalThis.fetch = async function () { return { ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(300000), available: true, lastSuccessfulFetch: now } }) }; };
+  const tiles = { events: {}, redraws: 0, on(name, run) { this.events[name] = run; return this; }, addTo() { return this; }, redraw() { this.redraws += 1; } }, page = {};
+  globalThis.addEventListener = (name, run) => { page[name] = run; }; t.after(() => { delete globalThis.addEventListener; });
   const fitted = [];
   const map = { setView() { return map; }, attributionControl: { setPrefix() {}, addAttribution() {} }, fitBounds(bounds) { fitted.push(bounds); }, invalidateSize() {}, closePopup() {}, on(name, fn) { (map.events ||= {})[name] = fn; return map; } };
   globalThis.L = {
     map: () => map,
-    tileLayer: () => ({ addTo() { return this; } }),
+    tileLayer: () => tiles,
     layerGroup: () => ({ addTo() { return this; }, addLayer() {}, clearLayers() { areas.length = 0; } }),
     geoJSON(geometry, { style }) {
       const label = new Element(); label.rect = { left: 0, right: 120, top: 0, bottom: 24 };
@@ -58,6 +61,8 @@ test('warning list entries carry official colours, highlight their map area and 
   globalThis.StormtraceWarningMap.mount();
   get('warningMapButton').fire('click');
   for (let i = 0; i < 100 && areas.length < 2; i++) await new Promise((resolve) => setImmediate(resolve));
+  // Opened without a connection: the map under the areas comes once there is one.
+  tiles.events.tileerror(); page.online(); assert.equal(tiles.redraws, 1); tiles.events.tileload(); page.online(); assert.equal(tiles.redraws, 1);
 
   const buttons = get('warningMapList').children;
   assert.deepEqual(buttons.map((b) => b.style['--warning-colour']), ['#FFE923', '#CC0033']);
@@ -195,4 +200,85 @@ test('warning validity leads with whether it is in force and the period in UK lo
   assert.deepEqual(block.children.map((c) => [c.className, c.textContent]), [['warning-validity-status', 'Starts in 1 hour'], ['warning-validity-period', 'Sat\u00a024\u00a0Oct,\u00a012:00 – Sun\u00a025\u00a0Oct,\u00a021:00'], ['warning-validity-zone', 'UK local time']]);
   assert.equal(UI.validity(new Element(), null, to).children[0].textContent, 'Validity period not supplied', 'missing source times are never invented');
   for (const file of ['client/warnings.js', 'client/warning-map.js']) assert.match(readFileSync(file, 'utf8'), /UI\.validity\(/, file);
+});
+
+test('US warning geometry stays local when crossing the date line on the display map', () => {
+  const { displayGeometry } = globalThis.StormtraceWarningMap;
+  const source = square(179, 51, -179, 52);
+  const shown = displayGeometry(source, 'us');
+  assert.deepEqual(shown.coordinates[0].map(p => p[0]), [-181, -179, -179, -181, -181]);
+  assert.equal(source.coordinates[0][0][0], 179);
+  assert.equal(displayGeometry(source, 'europe'), source);
+});
+
+test('international map uses a shared canvas for many areas and creates details only on selection', async t => {
+  const elements = {}, get = id => elements[id] ||= new Element();
+  const now = Date.now();
+  const shape = square(-77, 38, -76, 39);
+  const records = Array.from({ length: 151 }, (_, index) => {
+    const r = warning(String(index), 'WARNING', shape);
+    r.provider = r.provenance.provider = 'nws-warnings';
+    r.sourceAuthority = r.provenance.sourceAuthority = 'US National Weather Service';
+    Object.assign(r.domainPayload, { event: 'Flood Warning', headline: 'Flood Warning', area: 'Washington', status: 'ISSUED',
+      authority: 'US National Weather Service', mode: 'bulletin', major: true, url: 'https://forecast.weather.gov/wwamap/wwatxtget.php?cwa=STO&wwa=blizzard+warning' });
+    return r;
+  });
+  const old = { document: globalThis.document, fetch: globalThis.fetch, L: globalThis.L, StormtracePlatform: globalThis.StormtracePlatform };
+  t.after(() => { get('warningMapDialog').close(); Object.assign(globalThis, old); });
+  globalThis.document = { hidden: false, getElementById: get, createElement: tag => new Element(tag), addEventListener() {} };
+  globalThis.StormtracePlatform = { settingsStorage: { getItem: key => key === 'stormtrace:warning-region' ? 'nws-warnings' : null } };
+  const urls = [];
+  globalThis.fetch = async function (url) {
+    assert.equal(this, globalThis);
+    urls.push(url);
+    return { ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(120000),
+      available: true, lastSuccessfulFetch: now } }) };
+  };
+  let popupCount = 0, popupNode;
+  const areas = [], canvas = {}, fit = [];
+  const map = { setView() { return this; }, attributionControl: { setPrefix() {} },
+    fitBounds(bounds) { fit.push(bounds); }, invalidateSize() {}, closePopup() {}, on() { return this; } };
+  globalThis.L = {
+    map: () => map,
+    tileLayer: () => ({ on() { return this; }, addTo() {} }),
+    layerGroup: () => ({ addTo() { return this; }, addLayer() {}, clearLayers() { areas.length = 0; } }),
+    canvas: () => canvas,
+    geoJSON(geometry, options) {
+      const geo = { options, events: {}, setStyle() {}, bringToFront() {},
+        getBounds: () => ({ getCenter: () => [38.5, -76.5] }), on(event, fn) { this.events[event] = fn; return this; } };
+      areas.push(geo);
+      return geo;
+    },
+    popup() {
+      popupCount++;
+      return { setLatLng() { return this; }, setContent(node) { popupNode = node; return this; },
+        openOn() { return this; }, getElement() { return null; } };
+    }
+  };
+  globalThis.StormtraceWarningMap.mount();
+  get('warningMapButton').fire('click');
+  await globalThis.StormtraceWarnings.worldController('nws-warnings').inflight;
+  assert.equal(get('warningMapRegion').value, 'nws-warnings');
+  assert.match(get('warningMapWorldNote').textContent, /Stormtrace sets the colours/);
+  assert.equal(fit.length, 1);
+  assert.equal(areas.length, 151);
+  assert.ok(areas.every(area => area.options.renderer === canvas));
+  assert.equal(popupCount, 0);
+  get('warningMapList').children[0].fire('click');
+  assert.equal(popupCount, 1);
+  assert.ok(popupNode.children.some(node => node.textContent === 'Flood Warning'));
+  assert.ok(popupNode.children.some(node => node.textContent.includes('US National Weather Service')));
+  assert.deepEqual(urls, ['/api/hazards?source=nws-warnings']);
+  get('warningMapDialog').close();
+  globalThis.L = null;
+  globalThis.StormtraceWarningMap.mount({ demo: true });
+  get('warningMapButton').fire('click');
+  assert.deepEqual(urls, ['/api/hazards?source=nws-warnings']);
+});
+
+test('a list that was never retrieved does not claim to have no records', (t) => {
+  const old = globalThis.document; globalThis.document = { createElement: (tag) => new Element(tag), addEventListener() {} }; t.after(() => { globalThis.document = old; });
+  const dialog = new Element(), header = new Element(), list = globalThis.StormtraceUI.collection(Object.assign(dialog, { querySelector: (selector) => selector === 'header' ? header : null }), new Element(), new Element(), new Element('button'));
+  const said = () => header.children.find((node) => node.className === 'collection-summary').textContent, never = { health: { lastSuccessfulFetch: null } }, once = { health: { lastSuccessfulFetch: now } };
+  list.summary(0, 0, never); assert.equal(said(), ''); list.summary(0, 0, once); assert.equal(said(), 'No records in this view.'); list.summary(2, 3, once); assert.match(said(), /^2 shown of 2 matching \(3 total\)/);
 });

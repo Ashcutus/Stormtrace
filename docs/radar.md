@@ -53,7 +53,7 @@ Run these commands from the installed plugin directory. Do not replace the envir
 
 ## Controls and limits
 
-Turn **Radar** on or off with the toolbar **Radar** button or the **Layers** checkbox on the map (they are the same control), or use **Turn off radar** in the radar panel. The panel opens in the sidebar while radar is on. Choose **Source / region**, then use the frame selector or **Latest frame**. **View selected region** explicitly centres the map on the selected display crop. Toggling radar and switching sources preserve the map centre and zoom. Enable or disable **Lightning strikes** independently in Layers; this affects visibility only, while lightning collection and nearby alerts continue.
+Turn **Radar** on or off with the toolbar **Radar** button or the **Layers** checkbox on the map (they are the same control), or use **Turn off radar** in the radar panel. The panel opens in the sidebar while radar is on. It starts with the region around your saved location, or the UK without one, and remembers the **Source / region** you choose. Choose one, then use the frame selector or **Latest frame**. **View selected region** explicitly centres the map on the selected display crop. Toggling radar and switching sources preserve the map centre and zoom. Enable or disable **Lightning strikes** independently in Layers; this affects visibility only, while lightning collection and nearby alerts continue.
 
 **Play** steps through the loaded frames, waiting for each to draw and pausing on the latest before looping. Dragging the frame selector, **Latest frame**, switching source or turning radar off stops playback.
 
@@ -71,7 +71,22 @@ UK and European ODIM rain-rate grids are reprojected to Web Mercator with neares
 
 The UK crop is west −13°, south 48°, east 4°, north 62°, rendered at 640 × 800 pixels. The European crop is west −40°, south 30°, east 60°, north 72°, rendered at 1000 × 700 pixels. NOAA WMS images are requested directly in Web Mercator at 960 × 600 pixels using fixed regional crops and source-supplied observation times. ECCC images and their coverage masks use the Canada crop west −141°, south 41°, east −52°, north 67° at 1600 × 840 pixels; GeoMet serves one layer per request, so the mask is a separate image drawn beneath the precipitation layer. The crop does not cover the far north, which has little or no radar coverage. These are display images, not native-resolution analytical grids. Alaska is a western-longitude crop and does not include all Aleutian coverage across the antimeridian; Caribbean imagery does not imply coverage of every island.
 
-For UK/Europe, zero/undetect, missing observations, rainfall below 0.1 mm/h and locations outside the source grid are transparent. NOAA transparency also does not guarantee dry conditions. ECCC hatching marks the source's reported coverage for each frame; inside it, radar can still miss very light precipitation. Terrain, distance from radar, outages and source processing affect usable coverage. No interpolation fills coverage gaps, and this layer is neither a rainfall forecast nor complete global rainfall coverage.
+For UK/Europe, zero/undetect, missing observations, rainfall below 0.1 mm/h and locations outside the source grid look transparent. Where no radar reported, the picture carries a trace of opacity (1 of 255) that cannot be seen, so that rain timing does not take a radar that is out for dry weather. NOAA transparency also does not guarantee dry conditions. ECCC hatching marks the source's reported coverage for each frame; inside it, radar can still miss very light precipitation. Terrain, distance from radar, outages and source processing affect usable coverage. No interpolation fills coverage gaps, and this layer is neither a rainfall forecast nor complete global rainfall coverage.
+
+## Rain timing
+
+**Rain timing** in **Alerts near you** reads up to four pictures of the past hour every ten minutes, measures how the rain around your location is moving, and estimates when it may start or stop there within the next hour. It needs no key; the UK and Europe need the radar setup above. Whole published pictures are downloaded, never an area around you, and the calculation stays on your computer. Expect 1 to 2 MB an hour in the UK and up to about 10 MB in Europe.
+
+It was tuned on past radar pictures and then measured on other days, against the radar pictures that followed:
+
+| It says | What happened |
+|---|---|
+| Rain likely in a range of minutes | started within the range in 80% of 350 cases |
+| Rain easing in a range of minutes | stopped within the range in about 83% of cases |
+| Dry for the next hour or so | rain after all in 2% |
+| Rain possible in the next hour or so | rain in 42% |
+
+Few starts more than half an hour ahead can be timed, showers least of all, and only one afternoon was measured for Canada. Hawaii, Alaska, Puerto Rico and Guam work but have not been measured. Radar cannot tell rain from snow in these pictures, so "rain or snow" goes by season and place. This is Stormtrace's own estimate from observations, not a forecast by the Met Office or any other source.
 
 The UK provider retains up to 12 on-demand PNGs. Each additional regional provider retains at most six on-demand images (shown and pending frames, each with any coverage mask), including any legend. All radar caches are memory-only, disappear at server shutdown, and stay out of strike/event history. Downloads, XML listings, grid sizes and worker execution are bounded. New public-source retrieval rejects redirects and accepts only fixed upstream hosts/products. Decoder failures do not prevent lightning or other hazards starting.
 
