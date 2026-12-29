@@ -18,13 +18,13 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
 /** A watcher on a clock of its own, with satellites that answer what the test puts in `next`. */
-function rig({ hazards = {}, notify = () => true, rain = null, askClock = null } = {}) {
+function rig({ hazards = {}, notify = () => true, rain = null, askClock = null, log = () => {} } = {}) {
   let now = start, slept = 0, timerId = 0; const timers = new Map(), shown = [];
   const setTimer = (callback, delay) => { timers.set(timerId += 1, { callback, at: now + delay }); return timerId; }, clearTimer = (id) => timers.delete(id);
   const provider = (id) => ({ id, satellite: C.LIGHTNING_SATELLITES.find((item) => item.id === id), interval: 20000, now: () => now, next: [], polls: 0, restarts: 0, restart() { this.restarts += 1; }, async poll() { this.polls += 1; if (this.fail) throw new Error("offline"); return { since: null, complete: false, sourceDataTimestamp: this.stoppedAt ?? now, ...(this.next.shift() || { records: [] }), health: {} }; } });
   const providers = [provider("goes19"), provider("goes18"), provider("meteosat")]; let sets = 0;
   const sources = { warnings: async (id) => ({ records: hazards[id] || (id === "metoffice-warnings-esri" && hazards.warnings) || [] }), floods: async () => ({ records: [] }), floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return { records: hazards.quakes || [] }; } };
-  const watcher = new Watcher({ rain, askClock, providers: () => { sets += 1; return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
+  const watcher = new Watcher({ rain, askClock, log, providers: () => { sets += 1; return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
   // The time of day moves, by sleep or by hand; timers and the clock that nobody can set do not.
   function setClock(ms) { now += ms; slept += ms; for (const timer of timers.values()) timer.at += ms; }
   return {
@@ -345,6 +345,27 @@ test("a satellite that answers but sends nothing new is not called quiet", async
   assert.equal(watcher.hold(settings()).coverage.goes19[1], held); watcher.release(settings({ closest: { miles: 12, at: start + 80 * MINUTE, direction: "west" } })); await settle();
   assert.equal(line().title, "Lightning 12 miles away, west"); assert.match(line().detail, /The satellite has sent nothing new since$/);
   providers[0].stoppedAt = null; await advance(70 * MINUTE); assert.equal(line().title, "No lightning nearby"); assert.match(line().detail, /in the past hour$/);
+});
+
+test("a fault in one part of the background watch does not end the rest or the next round", async () => {
+  const log = []; const { watcher, advance, providers, shown } = rig({ log: (text) => log.push(text), rain: { check: async () => { throw new Error("rain"); } } }); watcher.release(settings({ hazardAlerts: { quakes: true, warnings: true }, rainOutlook: true })); await settle();
+  const polls = () => providers[0].polls, before = polls(); watcher.look = () => { throw new Error("look"); }; watcher.keeper.tidy = () => { throw new Error("tidy"); }; watcher.hazards.refresh = () => { throw new Error("refresh"); };
+  await advance(5 * MINUTE); assert.ok(polls() > before + 5); assert.equal(watcher.mode, "background"); assert.ok(watcher.timer, "the next round is planned");
+  for (const text of ["archive: tidy", "warnings: refresh", "outlook: look"]) assert.ok(log.includes(`Background watch, ${text}`), text); assert.equal(new Set(log).size, log.length, "each is written down once");
+  delete watcher.keeper.tidy; providers[0].next.push({ records: [flash(watcher.now() - 5000)] }); await advance(MINUTE); assert.equal(shown.filter((message) => message.kind === "lightning").length, 1);
+  watcher.tick = () => { throw new Error("round"); }; await advance(2 * MINUTE); delete watcher.tick; const again = polls(); await advance(2 * MINUTE); assert.ok(polls() > again); assert.equal(watcher.mode, "background"); assert.ok(log.includes("Background watch, round: round"));
+  // News that cannot be handled counts as not received, so the card does not call the sky quiet.
+  watcher.receive = () => { throw new Error("news"); }; await advance(2 * MINUTE); assert.equal(watcher.glance().find((line) => line.id === "lightning").title, "Lightning is unavailable"); assert.ok(log.includes("Background watch, lightning: news"));
+});
+
+test("the card says that there are more alerts than it shows", () => {
+  const hazard = (kind, title) => ({ kind, title, body: "Somewhere" }), card = (hazards) => C.glanceLines({ place: home, radiusMiles: 20, now: start, lightning: { covered: false }, hazards });
+  assert.deepEqual(card([1, 2, 3].map((n) => hazard("warning", `W${n}`))).slice(0, 4).map((line) => line.title), ["W1", "W2", "W3", "No lightning coverage here"]);
+  const five = card([1, 2, 3, 4, 5].map((n) => hazard("warning", `W${n}`))), one = card([1, 2, 3, 4].map((n) => hazard(n < 4 ? "warning" : "earthquake", `W${n}`)));
+  assert.deepEqual([five[3].title, five[3].detail, five[3].urgent], ["2 more alerts for you", "W4, W5. Open Stormtrace to see them all.", true]); assert.deepEqual([one[3].title, one[3].urgent], ["1 more alert for you", false]);
+  assert.match(card(Array.from({ length: 9 }, (_, n) => hazard("flood", `F${n}`)))[3].detail, /^F3, F4 and others\./); assert.doesNotThrow(() => sanitizeGlance({ until: start + 60000, lines: five }, start));
+  const late = C.glanceLines({ place: home, radiusMiles: 20, now: start, lightning: { covered: true, state: "watching", since: start - 60 * MINUTE, closest: { miles: 12, at: start - 68 * MINUTE, direction: "west" } } });
+  assert.equal(late[0].detail, "Closest in the past hour, about an hour ago");
 });
 
 test("the service goes by the real time when this computer's clock is wrong", async () => {

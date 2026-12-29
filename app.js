@@ -270,7 +270,7 @@
 
     initMap();
     if (!state.welcomeSeen && !isDemo) $('#welcomeDialog')?.showModal?.();
-    globalThis.StormtraceRadar.mountRadar({ map: state.map, demo: isDemo });
+    globalThis.StormtraceRadar.mountRadar({ map: state.map, demo: isDemo, place: () => state.userLocation });
     mapHazards = globalThis.StormtraceMapHazards.mount({ map: state.map, demo: isDemo, notify: toast });
     startHazardAlerts();
     askRain();

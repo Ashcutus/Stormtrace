@@ -8,7 +8,7 @@ Column {
   id: card
 
   property var lines: []
-  // "window", "background" or "off": who is watching.
+  // "window", "background", "running" (one of the two) or "off": who is watching.
   property string watchMode: "off"
   property color foreground: Commons.Color.popups.text
   property color urgentColor: Commons.Color.urgent
@@ -40,7 +40,7 @@ Column {
     Text {
       width: parent.width
       textFormat: Text.PlainText
-      text: card.watchMode === "background" ? "Watching in the background" : card.watchMode === "window" ? "Window open" : "Not watching"
+      text: card.watchMode === "background" ? "Watching in the background" : card.watchMode === "window" ? "Window open" : card.watchMode === "running" ? "Stormtrace is running" : "Not watching"
       color: card.quiet
       font.family: card.fontFamily
       font.pixelSize: Style.font.caption

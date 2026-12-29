@@ -14,10 +14,20 @@
     if (result.legend.categories && (!Array.isArray(result.legend.categories) || result.legend.categories.length > 20 || !result.legend.categories.every((c) => typeof c?.label === 'string' && /^#[0-9a-f]{6}$/i.test(c.colour)))) throw new Error('Invalid radar legend');
     return result;
   }
-  function mountRadar({ map, demo = false, fetch: fetcher = (...args) => globalThis.fetch(...args) }) {
+  const SOURCE_KEY = 'stormtrace:radar-source';
+  function mountRadar({ map, demo = false, place = () => null, storage = globalThis.StormtracePlatform?.settingsStorage, fetch: fetcher = (...args) => globalThis.fetch(...args) }) {
     const $ = (id) => document.getElementById(id), button = $('radarButton'), panel = $('radarPanel'), status = $('radarStatus'), slider = $('radarTimeline');
     const selection = $('radarSource');
-    let source = selection?.value || 'metoffice-radar', selectionGeneration = 0;
+    let source = selection?.value || 'metoffice-radar', selectionGeneration = 0, chosen = false;
+    /** The region that was chosen last, or else the one around the saved place. */
+    function startingSource() {
+      const offered = (id) => Boolean(id) && [...(selection?.options || [])].some((option) => option.value === id), home = place();
+      let saved = null; try { saved = storage?.getItem(SOURCE_KEY); } catch { /* starts at the saved place */ }
+      chosen = offered(saved);
+      const id = chosen ? saved : home && C.radarSourceFor?.(home.lat, home.lon);
+      if (offered(id)) source = selection.value = id;
+    }
+    startingSource();
     const providerId = () => C.radarProviderId(source);
     const interval = () => C.getSource(providerId()).expectedUpdateInterval;
     const isWms = () => C.radarUsesWms(providerId());
@@ -176,11 +186,13 @@
       enabled = !enabled; panel.hidden = !enabled; button.checked = enabled; stopPlayback();
       if(enabled)globalThis.StormtraceUI.scrollTo(panel);
       if (!enabled) { generation++; selectionGeneration++; cancelPending?.(); clearInterval(timer); if (overlay) map.removeLayer(overlay); if (pending) map.removeLayer(pending); overlay = pending = displayed = null; return; }
+      if (!chosen) { startingSource(); sourcePresentation(); }
       if (demo) { status.textContent = 'Live radar is disabled in demo mode.'; return; }
       refresh(); timer = setInterval(refresh, isWms() ? 60000 : 300000);
     });
     selection?.addEventListener('change', () => {
-      source = selection.value; selectionGeneration++; generation++; cancelPending?.(); stopPlayback();
+      source = selection.value; chosen = true; try { storage?.setItem(SOURCE_KEY, source); } catch { /* kept until the window closes */ }
+      selectionGeneration++; generation++; cancelPending?.(); stopPlayback();
       if (overlay) map.removeLayer(overlay); if (pending) map.removeLayer(pending);
       overlay = pending = displayed = null; records = []; followLatest = true;
       slider.disabled = true; $('radarFrameTime').textContent = ''; sourcePresentation();

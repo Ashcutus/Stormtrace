@@ -24,5 +24,5 @@ Selecting another earthquake replaces the previous contours, and **Clear** next 
 
 - If a refresh fails, the previous layer data stays on the map and is labelled as cached.
 - Map resources are cached briefly in memory by the local server and are never added to local event history.
-- Met Office warning areas never appear on this map; they have their own [warning map](warnings.md#warning-map).
+- Met Office warning areas never appear on this map; they have their own [warning map](warnings.md#uk-warning-map).
 - These layers don't change your monitoring point, lightning settings or alerts.

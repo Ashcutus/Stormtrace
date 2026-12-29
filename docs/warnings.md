@@ -6,11 +6,11 @@ Open **Weather warnings** from **Hazards**. Choose **Country or region** to see 
 
 The list puts the most serious warnings first, then the newest at each level. Filter by event or place. Use **Show 100 more** to see the next set. Open **Warning text and instructions** for the full text supplied by the source. Issue and validity times use the time zone selected in **Appearance**. Stormtrace does not save history for these regions.
 
-The **Warning map** uses the same country selection. Select a level to show or hide its areas. Select an area or a button beside the map to read its warning. Stormtrace sets the map colours for US warning levels. Canadian and MeteoAlarm warnings use their published severity colours.
+The **Warning map** uses the same country selection. Select a level to show or hide its areas. Select an area or a button beside the map to read its warning. Stormtrace sets the map colours for US warning levels. Canadian and MeteoAlarm warnings use the colour that was published.
 
-The US National Weather Service publishes alert text and areas through separate feeds. A warning without a matching area still appears in the list. Data Source: Environment and Climate Change Canada. Canadian alerts are shown in English for each warning region. An incomplete Canadian response is shown as a retrieval failure.
+The US National Weather Service publishes alert text and areas through separate feeds. A warning without a matching area still appears in the list. The area feed can fail or be empty for a moment: the warnings stay, areas that are already known are kept, and the view says **Partial coverage** until the next check, a minute later. An alert for your location needs the area of the warning. Data Source: Environment and Climate Change Canada. Canadian alerts are shown in English for each warning region. An incomplete Canadian response is shown as a retrieval failure.
 
-EUMETNET – MeteoAlarm provides warnings for participating countries. Some map areas need a boundary file that Stormtrace downloads and stores on this device. Warnings remain in the list while the file is unavailable.
+EUMETNET – MeteoAlarm provides warnings for participating countries. Some map areas need a boundary file that Stormtrace downloads and stores on this device. Warnings remain in the list while the file is unavailable. The feed leaves out some yellow warnings that start more than about a day ahead.
 
 Time delays between this website and the www.meteoalarm.org website are possible. For the most up-to-date awareness information as published by the participating National Meteorological and Hydrological Services, please refer to www.meteoalarm.org.
 

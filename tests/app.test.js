@@ -319,7 +319,7 @@ test("settings failures do not interrupt location or interface updates", () => {
   assert.deepEqual(app.state.userLocation, { lat: 51.5, lon: -0.12, accuracy: 1000 });
 });
 
-test("bar health validation rejects unrelated servers, bad JSON, wrong versions and paths", () => {
+test("bar health validation rejects unrelated servers, bad JSON and paths, and knows an old version that still watches", () => {
   const qml = readFileSync(new URL("../BarWidget.qml", import.meta.url), "utf8");
   const code = qml.match(/  function healthMatches\(output\) \{[\s\S]*?\n  \}/)[0];
   const canonicalSourceDir = "/tmp/Stormtrace with spaces";
@@ -329,7 +329,11 @@ test("bar health validation rejects unrelated servers, bad JSON, wrong versions 
   const valid = { ok: true, app: "stormtrace", root: canonicalSourceDir, version: appVersion };
   assert.equal(context.healthMatches(JSON.stringify(valid)), true);
   assert.equal(context.healthMatches(JSON.stringify({ ...valid, root: `${canonicalSourceDir}/` })), true);
-  for (const change of [{ ok: false }, { ok: "true" }, { app: "other" }, { version: "0.0.0" }, { root: "/tmp/other" }]) {
+  assert.equal(context.healthMatches(JSON.stringify({ ...valid, version: "0.0.1" })), true, "updated while it was watching");
+  vm.runInContext(qml.match(/  function watchFrom\(output\) \{[\s\S]*?\n  \}/)[0], context);
+  const mode = (watch) => context.watchFrom(JSON.stringify({ watch }));
+  assert.deepEqual([mode({ supported: true, mode: "window" }), mode({ supported: true, mode: "background" }), mode({ supported: false, mode: "window" }), mode({ supported: true, mode: "x" }), mode(null)], ["window", "background", "running", "off", "off"]);
+  for (const change of [{ ok: false }, { ok: "true" }, { app: "other" }, { version: undefined }, { version: "" }, { root: "/tmp/other" }]) {
     assert.equal(context.healthMatches(JSON.stringify({ ...valid, ...change })), false);
   }
   for (const text of ["invalid", "null", "{}", "[]"]) assert.equal(context.healthMatches(text), false);

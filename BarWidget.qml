@@ -12,7 +12,7 @@ BarWidget {
   // "warning", "flood" or "earthquake". It expires on the server by itself.
   property string alertKind: ""
   property string alertTitle: ""
-  // The card's lines, and who is watching: "window", "background" or "off".
+  // The card's lines, and who is watching: "window", "background", "running" (one of the two) or "off".
   property var glance: []
   property string watchMode: "off"
   property bool popupOpen: false
@@ -46,7 +46,8 @@ BarWidget {
       var data = JSON.parse(output)
       return Boolean(canonicalSourceDir && appVersion)
         && data.ok === true && data.app === "stormtrace"
-        && data.version === appVersion
+        // After an update the old version goes on watching until Stormtrace is opened again.
+        && typeof data.version === "string" && data.version !== ""
         && typeof data.root === "string"
         && data.root.replace(/\/$/, "") === canonicalSourceDir
     } catch (_) {
@@ -80,7 +81,9 @@ BarWidget {
 
   function watchFrom(output) {
     try {
-      var mode = JSON.parse(output).watch.mode
+      var watch = JSON.parse(output).watch, mode = watch.mode
+      // Without Node.js the service cannot tell an open window from a hidden one.
+      if (watch.supported === false) return "running"
       return mode === "window" || mode === "background" ? mode : "off"
     } catch (_) {
       return "off"

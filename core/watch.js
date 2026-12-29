@@ -151,11 +151,13 @@
     if (!place) return [{ id: "place", title: "No location set", detail: "Open Stormtrace and set your location to watch for lightning and warnings.", urgent: false }];
     const lines = [], closest = lightning.closest;
     for (const { kind, title, body } of hazards.slice(0, 3)) lines.push({ id: kind, title, detail: body, urgent: kind !== "earthquake" });
+    const more = hazards.slice(3), others = [...new Set(more.map(({ title }) => title))];
+    if (more.length) lines.push({ id: more[0].kind, title: `${more.length} more ${more.length === 1 ? "alert" : "alerts"} for you`, detail: `${others.slice(0, 2).join(", ")}${others.length > 2 ? " and others" : ""}. Open Stormtrace to see them all.`, urgent: more.some(({ kind }) => kind !== "earthquake") });
     if (storm) lines.push({ id: "storm", ...storm });
     if (!lightning.covered) lines.push({ id: "lightning", title: "No lightning coverage here", detail: "No free lightning satellite watches this area.", urgent: false });
     else if (lightning.state === "paused") lines.push({ id: "lightning", title: "Lightning is paused", detail: "Resume it in Stormtrace.", urgent: false });
     else if (lightning.state === "offline") lines.push({ id: "lightning", title: "Lightning is unavailable", detail: "The satellites could not be reached. Stormtrace keeps trying.", urgent: false });
-    else if (closest && closest.miles <= CLOSEST_LIMIT_MILES && lightning.state !== "starting") lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${minutesAgo(closest.at, now)}${lightning.state === "stopped" ? ". The satellite has sent nothing new since" : ""}`, urgent: closest.miles <= radiusMiles });
+    else if (closest && closest.miles <= CLOSEST_LIMIT_MILES && lightning.state !== "starting") lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${now - closest.at >= HOUR ? "about an hour ago" : minutesAgo(closest.at, now)}${lightning.state === "stopped" ? ". The satellite has sent nothing new since" : ""}`, urgent: closest.miles <= radiusMiles });
     else if (lightning.state === "stopped") lines.push({ id: "lightning", title: "No new lightning data", detail: "The satellite has stopped sending. Stormtrace keeps checking.", urgent: false });
     else if (lightning.state === "starting" || !closest && !Number.isFinite(lightning.since)) lines.push({ id: "lightning", title: "Checking for lightning", detail: "Loading the last few minutes.", urgent: false });
     else {

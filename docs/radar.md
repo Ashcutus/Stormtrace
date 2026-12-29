@@ -53,7 +53,7 @@ Run these commands from the installed plugin directory. Do not replace the envir
 
 ## Controls and limits
 
-Turn **Radar** on or off with the toolbar **Radar** button or the **Layers** checkbox on the map (they are the same control), or use **Turn off radar** in the radar panel. The panel opens in the sidebar while radar is on. Choose **Source / region**, then use the frame selector or **Latest frame**. **View selected region** explicitly centres the map on the selected display crop. Toggling radar and switching sources preserve the map centre and zoom. Enable or disable **Lightning strikes** independently in Layers; this affects visibility only, while lightning collection and nearby alerts continue.
+Turn **Radar** on or off with the toolbar **Radar** button or the **Layers** checkbox on the map (they are the same control), or use **Turn off radar** in the radar panel. The panel opens in the sidebar while radar is on. It starts with the region around your saved location, or the UK without one, and remembers the **Source / region** you choose. Choose one, then use the frame selector or **Latest frame**. **View selected region** explicitly centres the map on the selected display crop. Toggling radar and switching sources preserve the map centre and zoom. Enable or disable **Lightning strikes** independently in Layers; this affects visibility only, while lightning collection and nearby alerts continue.
 
 **Play** steps through the loaded frames, waiting for each to draw and pausing on the latest before looping. Dragging the frame selector, **Latest frame**, switching source or turning radar off stops playback.
 

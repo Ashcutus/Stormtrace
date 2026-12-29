@@ -54,15 +54,20 @@ export function createLightningProviders({ root, fetch: fetcher, now, log = () =
  * wrong this computer's clock is, as it does for the window.
  */
 export class Watcher {
-  constructor({ providers, sources, notify, rain = null, askClock = null, now = Date.now, awake = () => performance.now(), setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    Object.assign(this, { providers, sources, notify, rain, awake, setTimer, clearTimer });
+  constructor({ providers, sources, notify, rain = null, askClock = null, log = (text) => console.error(text), now = Date.now, awake = () => performance.now(), setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
+    Object.assign(this, { providers, sources, notify, rain, log, awake, setTimer, clearTimer });
     // What was asked for with the wrong time is asked for again.
     this.clock = askClock && new C.CorrectedClock({ ask: askClock, wall: now, steady: awake, onChange: () => { if (this.mode === "background" && this.settings.lightning) this.feed.start(); } });
     this.now = this.clock?.now ?? now;
     this.mode = "off"; this.settings = null; this.leaseUntil = 0; this.timer = null;
     this.announced = { alerted: null, notified: [], lastAlertAt: 0, lastStormAt: 0 }; this.closest = null; this.coverage = new C.LightningCoverage();
     this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.satellites = []; this.hazards = null; this.storm = null; this.rainAnswer = null; this.rainAskedAt = -Infinity;
-    this.track = new Map(); this.pending = new Set();
+    this.track = new Map(); this.pending = new Set(); this.faults = new Set();
+  }
+  /** Runs one part of the watch. A fault in it is written down once, and the other parts and the next round go on. */
+  guard(part, task) {
+    const failed = (error) => { const text = `Background watch, ${part}: ${error?.message || error}`; if (!this.faults.has(text) && this.faults.size < 50) { this.faults.add(text); this.log(text); } };
+    try { const result = task(); if (typeof result?.then === "function") result.then(null, failed); } catch (error) { failed(error); }
   }
   snapshot() { return { supported: true, mode: this.mode }; }
 
@@ -103,12 +108,14 @@ export class Watcher {
     this.closest = readClosest(value?.closest, now);
     this.coverage.merge(value?.coverage, now);
   }
-  schedule() { this.clearTimer(this.timer); this.timer = this.setTimer(() => this.tick(), TICK_MS); this.timer?.unref?.(); }
+  schedule() { this.clearTimer(this.timer); this.timer = this.setTimer(() => { try { this.tick(); } catch (error) { this.guard("round", () => { throw error; }); this.schedule(); } }, TICK_MS); this.timer?.unref?.(); }
   tick() {
     this.clock?.refresh();
     if (this.mode === "window" && this.awake() > this.leaseUntil) this.takeOver();
     // A warning can end between two checks.
-    if (this.mode === "background") { this.keeper.tidy(this.now()); this.hazards.refresh(); this.look(); }
+    if (this.mode === "background") {
+      this.guard("archive", () => this.keeper.tidy(this.now())); this.guard("warnings", () => this.hazards.refresh()); this.guard("outlook", () => this.look());
+    }
     if (this.mode === "off") this.timer = null; else this.schedule();
   }
 
@@ -124,18 +131,20 @@ export class Watcher {
     this.feed = C.createLightningFeed({
       providers: this.satellites, setTimer: this.setTimer, clearTimer: this.clearTimer,
       wanted: () => C.homeSatellites(place),
-      onLightning: (news) => this.receive(news),
+      // The feed counts a fault here as a failed answer, asks again later and says so on the card.
+      onLightning: (news) => { try { this.receive(news); } catch (error) { this.guard("lightning", () => { throw error; }); throw error; } },
       onStatus: ({ watching, failed, stopped, waiting, gaps }) => { this.status = { state: watching.length && failed.length === watching.length ? "offline" : stopped.length ? "stopped" : waiting.length === watching.length ? "starting" : "watching", gaps: gaps.length + failed.length > 0 }; },
     });
     this.hazards = C.HazardAlerts.create({
-      sources: this.sources, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
+      sources: this.sources, now: this.now, setTimer: (task, ms) => this.setTimer(() => this.guard("warnings", task), ms), clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
       storage: { getItem: () => JSON.stringify(this.announced.notified), setItem: (_key, value) => { this.announced.notified = JSON.parse(value); } },
       // One that is not shown is not remembered either, so the window can still show it.
       notify: (match) => this.settings.notifications && this.show(match),
     });
     // Lightning that was paused in the window stays paused.
-    if (this.settings.lightning) this.feed.start();
-    this.hazards.start(); this.look(); this.schedule();
+    this.schedule();
+    if (this.settings.lightning) this.guard("lightning", () => this.feed.start());
+    this.guard("warnings", () => this.hazards.start()); this.guard("outlook", () => this.look());
   }
   /** Is anything on its way? Storms from the lightning that is here already, rain from the radar every ten minutes. */
   look() {
@@ -159,7 +168,7 @@ export class Watcher {
     return [...cells.values()];
   }
   show(message) {
-    const sent = Promise.resolve(this.notify(message)).catch(() => false);
+    const sent = new Promise((done) => done(this.notify(message))).catch(() => false);
     this.pending.add(sent); sent.then(() => this.pending.delete(sent));
     return sent;
   }
