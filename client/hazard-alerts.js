@@ -43,15 +43,20 @@
       }));
   }
 
+  /** An earthquake gets another ID when another network takes it over. USGS lists all of them. */
+  function quakeKeys(record) {
+    const ids = record.domainPayload.sourceFields?.ids;
+    return [...new Set([record.id, ...(typeof ids === 'string' ? ids.split(',').filter((id) => /^[\w-]{1,60}$/.test(id)).slice(0, 20) : [])])].map((id) => `earthquake:${id}`);
+  }
   // Earthquakes from the past day at or above the magnitude, within the radius.
   function quakeMatches(records, point, settings, now) {
     return records.flatMap((r) => {
       const p = r.domainPayload, km = C.distanceKm([point.lon, point.lat], r.geometry?.coordinates);
       if (p.magnitude == null || p.magnitude < settings.quakeMagnitude || r.observedAt < now - 86400000 || km == null || km > settings.quakeRadiusMiles * KM_PER_MILE) return [];
       const miles = Math.round(km / KM_PER_MILE);
-      return [{ kind: 'earthquake', id: r.id, rank: 3, key: `earthquake:${r.id}`,
+      return [{ kind: 'earthquake', id: r.id, rank: 3, key: `earthquake:${r.id}`, keys: quakeKeys(r),
         title: `M ${p.magnitude} earthquake ${miles} miles away`,
-        body: `USGS: ${p.place || 'location description unavailable'}. Preliminary details can change; check USGS for updates.` }];
+        body: `USGS: ${p.place || 'location description unavailable'}, ${globalThis.StormtraceUI.date(r.observedAt)}. Preliminary details can change; check USGS for updates.` }];
     });
   }
 
@@ -78,8 +83,9 @@
       }
       state.matches = found.sort((a, b) => a.rank - b.rank);
       // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
-      const seen = notified(), delivered = state.matches.filter((m) => !seen.includes(m.key)).filter((m) => notify?.(m) === true);
-      if (delivered.length) remember([...seen, ...delivered.map((m) => m.key)]);
+      const seen = notified(), keys = (m) => m.keys || [m.key], known = (m) => keys(m).some((key) => seen.includes(key));
+      const done = state.matches.filter((m) => known(m) || notify?.(m) === true), added = done.flatMap(keys).filter((key) => !seen.includes(key));
+      if (added.length) remember([...seen, ...added]);
       onChange(state);
     }
     /** Area outlines rarely change, so they are kept. Severe warnings come first, and one that fails goes to the back. */

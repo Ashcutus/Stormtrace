@@ -101,8 +101,8 @@
   const METEOSAT_URL = "https://view.eumetsat.int/geoserver/mtg_fd/li_afa/ows?service=WMS&version=1.3.0";
   const FRAME_MS = 5 * 60000, MAX_FRAMES = 12, OLDEST_FRAME_MS = 70 * 60000;
   const VIEW = Object.freeze({ west: -40, south: -66, east: 68, north: 68, degrees: 0.05 });
-  // The published colour scale: flashes seen over a spot in five minutes, from 1 to 20 or more.
-  const SCALE = [[255, 255, 201], [255, 244, 178], [255, 237, 162], [255, 228, 143], [254, 221, 129], [254, 209, 109], [254, 195, 94], [254, 178, 76], [254, 165, 70], [253, 148, 63], [253, 131, 57], [252, 102, 49], [252, 81, 42], [242, 56, 36], [232, 38, 31], [219, 20, 29], [205, 11, 33], [188, 0, 37], [166, 0, 38], [139, 0, 38]];
+  // The colours in the pictures, read from the service itself: flashes seen over a spot in five minutes, from 1 to 20 or more.
+  const SCALE = [[254, 249, 189], [254, 243, 173], [255, 236, 158], [254, 229, 143], [254, 222, 128], [254, 213, 113], [254, 200, 98], [254, 186, 83], [254, 173, 73], [254, 160, 66], [253, 147, 62], [253, 130, 54], [253, 110, 47], [252, 86, 42], [246, 68, 38], [237, 51, 33], [228, 30, 29], [212, 16, 33], [195, 6, 36], [177, 0, 38]];
   function flashCount(red, green, blue) {
     let best = 1, nearest = Infinity;
     for (const [index, colour] of SCALE.entries()) {

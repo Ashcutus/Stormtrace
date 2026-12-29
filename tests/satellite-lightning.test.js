@@ -137,7 +137,7 @@ test("the feed names the satellites that have stopped", async () => {
 test("Meteosat pictures become storm cells that hold at least what the colours say", async () => {
   const frame = Date.UTC(2026, 11, 26, 20, 35), view = { west: 0, south: 50, east: 0.4, north: 50.2, degrees: 0.05 };
   const data = new Uint8ClampedArray(8 * 4 * 4), paint = (x, y, colour) => data.set([...colour, 255], (y * 8 + x) * 4);
-  paint(0, 0, [255, 255, 201]); paint(1, 0, [253, 148, 63]); paint(7, 3, [139, 0, 38]);
+  paint(0, 0, [254, 249, 189]); paint(1, 0, [254, 160, 66]); paint(7, 3, [177, 0, 38]);
   const cells = C.normalizeMeteosatFrame({ width: 8, height: 4, data }, frame, 5, view);
   assert.deepEqual(cells.map((cell) => cell.flashes), [10, 20]);
   assert.equal(cells[0].time, frame); assert.equal(cells[0].latest, frame + 300000); assert.ok(Math.abs(cells[0].lon - 0.05) < 1e-9);
@@ -160,6 +160,13 @@ test("Meteosat pictures become storm cells that hold at least what the colours s
   const patchy = await provider.poll(); assert.equal(asked.length, 12); assert.equal(patchy.sourceDataTimestamp, frame + 10 * 60000); assert.equal(patchy.gaps, 0);
   for (let time = 0; time < 8; time += 1) await provider.poll();
   assert.equal(asked.filter((time) => time === absent).length, 5); assert.equal(asked.length, 16); assert.equal((await provider.poll()).gaps, 1);
+});
+
+test("each of the twenty colours in Meteosat's pictures is the number of flashes it stands for", () => {
+  // Read from the service's own pictures, in order from one flash to twenty or more.
+  const colours = "254,249,189 254,243,173 255,236,158 254,229,143 254,222,128 254,213,113 254,200,98 254,186,83 254,173,73 254,160,66 253,147,62 253,130,54 253,110,47 252,86,42 246,68,38 237,51,33 228,30,29 212,16,33 195,6,36 177,0,38".split(" ").map((colour) => colour.split(",").map(Number));
+  const counts = colours.map((colour) => C.normalizeMeteosatFrame({ width: 1, height: 1, data: new Uint8ClampedArray([...colour, 255]) }, Date.UTC(2026, 11, 28, 20, 35), 5, { west: 0, south: 50, east: 0.05, north: 50.05, degrees: 0.05 })[0].flashes);
+  assert.deepEqual(counts, colours.map((_, index) => index + 1));
 });
 
 test("the feed downloads only the satellites that are wanted, backs off, and asks again after a pause", async () => {

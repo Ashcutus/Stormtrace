@@ -28,6 +28,7 @@
     new core.MeteosatLightningProvider({ now: clock.now, decodeImage: globalThis.StormtraceLightningFeed.decodeImage, log: globalThis.StormtraceProviders.log }),
   ];
   const placeProvider = providerRegistry.register(new core.NominatimProvider({ log: globalThis.StormtraceProviders.log }));
+  const VECTOR_STYLE = "/client/map-style.json";
   const isDemo = new URLSearchParams(location.search).get("demo") === "1";
 
   const FALLBACK_PALETTE = {
@@ -140,6 +141,7 @@
   const state = {
     map: null,
     tileLayer: null,
+    baseMap: null,
     strikeLayer: null,
     flashLayer: null,
     activeFlashes: 0,
@@ -359,29 +361,48 @@
       preferCanvas: true,
     });
 
+    const keepMap = (again) => {
+      state.baseMap?.stop();
+      return state.baseMap = globalThis.StormtraceBaseMap.keepLoaded({
+        again, onLoaded: () => { els.mapMessage.hidden = true; },
+        onProblem: () => showMapMessage("Map not loaded", "The map service could not be reached. Stormtrace keeps trying."),
+      });
+    };
     const useRasterMap = () => {
       // Software-rendered WebKit installations may not support WebGL2.
       if (state.tileLayer) state.map.removeLayer(state.tileLayer);
+      const kept = keepMap(() => tiles.redraw());
       state.tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19, crossOrigin: true,
-      }).addTo(state.map);
+      });
+      const tiles = state.tileLayer;
+      tiles.on("tileload", () => kept.loaded()).on("tileerror", () => kept.failed()).addTo(state.map);
       applyMapAppearance();
       toast("Standard map loaded", "The detailed map needs WebGL2, so standard map tiles are shown. Search results still use English.");
     };
+    window.addEventListener("online", () => state.baseMap?.refresh());
     try {
       // MapLibre 6 needs WebGL2 and reports its absence as an event, not an exception.
       if (!UI.vectorMapAvailable()) throw new Error("vector map unavailable");
       state.tileLayer = L.maplibreGL({
-        style: "/client/map-style.json",
+        style: VECTOR_STYLE,
         attributionControl: false,
       }).addTo(state.map);
       // Safety net: a WebGL failure or a map that never loads (for example a
       // blocked module worker) falls back to raster tiles instead of a blank map.
       const vector = state.tileLayer, gl = vector.getMaplibreMap?.();
       let loaded = false;
+      const kept = keepMap(() => gl.setStyle(VECTOR_STYLE, { diff: false }));
       gl?.once?.("load", () => { loaded = true; });
-      gl?.on?.("error", (event) => { if (!loaded && /webgl|context/i.test(String(event?.error?.message || event?.message || ""))) { if (state.tileLayer === vector) useRasterMap(); } });
-      setTimeout(() => { if (!loaded && state.tileLayer === vector) useRasterMap(); }, 30000);
+      gl?.on?.("sourcedata", (event) => { if (event.sourceId === "openmaptiles" && event.sourceDataType === "metadata") kept.loaded(); });
+      gl?.on?.("error", (event) => {
+        if (state.tileLayer !== vector) return;
+        const { message = event?.message, status } = event?.error || {};
+        if (/webgl|context/i.test(String(message || ""))) { if (!loaded) useRasterMap(); }
+        // A tile the service does not have is no trouble; no answer is.
+        else if (!(status >= 400 && status < 500)) kept.failed();
+      });
+      setTimeout(() => { if (!loaded && !kept.missing && state.tileLayer === vector) useRasterMap(); }, 30000);
     } catch (error) {
       useRasterMap();
     }
@@ -730,10 +751,11 @@
     const root = document.documentElement;
     const variables = {
       "--bg": palette.bg, "--surface": palette.surface, "--surface-2": palette.surface2,
-      "--surface-3": palette.surface3, "--text": palette.text, "--bright-text": palette.brightText,
+      "--surface-3": palette.surface3, "--text": readable(palette.text, palette), "--bright-text": palette.brightText,
+      "--text-secondary": readable(mixHex(palette.text, palette.muted, 0.28), palette), "--text-tertiary": readable(mixHex(palette.text, palette.muted, 0.48), palette),
       "--muted": palette.muted, "--muted-2": palette.muted2, "--violet": palette.violet,
-      "--violet-bright": palette.violetBright, "--magenta": palette.magenta, "--cyan": palette.cyan,
-      "--blue": palette.blue, "--yellow": palette.yellow, "--danger": palette.danger,
+      "--violet-bright": readable(palette.violetBright, palette), "--magenta": palette.magenta, "--cyan": palette.cyan,
+      "--blue": palette.blue, "--yellow": palette.yellow, "--danger": readable(palette.danger, palette),
       "--line": palette.line, "--line-bright": palette.lineBright,
     };
     Object.entries(variables).forEach(([key, value]) => root.style.setProperty(key, value));
@@ -747,6 +769,11 @@
       .forEach(([key, value]) => root.style.setProperty(key, value));
     updateLocationLayers();
     scheduleRender();
+  }
+
+  /** The theme's own text colour, shifted only as far as it takes to read on each of the page's surfaces. */
+  function readable(colour, palette) {
+    return ["bg", "surface", "surface2", "surface3"].reduce((text, surface) => ensureContrast(text, toHexColor(palette[surface], FALLBACK_PALETTE[surface]), 4.5), toHexColor(colour, FALLBACK_PALETTE.text));
   }
 
   // Dialogs and popups need opaque, high-contrast surfaces in every palette.
@@ -1084,6 +1111,7 @@
   }
 
   function reconnectFeed() {
+    state.baseMap?.refresh();
     if (state.monitoringPaused) {
       toast("Lightning paused", "Use the play control or press P to resume the lightning feed.");
       return;

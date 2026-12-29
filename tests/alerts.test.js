@@ -43,6 +43,7 @@ test('earthquake alerts respect magnitude, radius, unknown magnitude and the pas
   const matches = A.quakeMatches([quake('near', 5.4, -3, 51), quake('small', 4.2, -3, 51), quake('far', 7, 140, 35), quake('unknown', null, -3, 51), quake('old', 6, -3, 51, now - 2 * 86400000)], home, settings, now);
   assert.deepEqual(matches.map((m) => m.id), ['near']);
   assert.match(matches[0].title, /^M 5.4 earthquake \d+ miles away$/);
+  assert.match(matches[0].body, /^USGS: Test place, 21 Oct 2026, 20:00 UK local\. Preliminary details can change/, 'it can be hours old, so the alert says when it was');
   assert.deepEqual(A.readSettings({ quakeMagnitude: 9, quakeRadiusMiles: -1, warnings: 'yes' }), { warnings: false, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
 });
 
@@ -67,6 +68,22 @@ test('checks notify each source revision once across restarts, keep matches thro
   const before = calls;
   await make({ demo: true }).check(); await make({ getLocation: () => null }).check(); await make({ getSettings: () => ({}) }).check();
   assert.equal(calls, before, 'demo, missing location and disabled alerts make no requests');
+});
+
+test('an earthquake that gets another ID at USGS is announced once', async () => {
+  const time = now - 3600000, delivered = [], stored = {};
+  const quake = (id, ids) => ({ id, provider: 'usgs', kind: 'earthquake', sourceAuthority: 'USGS', observedAt: time, updatedAt: time, geometry: { type: 'Point', coordinates: [-3, 51, 10] }, sourceSeverity: null, displayPriority: 'normal',
+    provenance: { provider: 'usgs', sourceAuthority: 'USGS', upstreamId: id, fetchedAt: now, observedAt: time, updatedAt: time, transformations: [] },
+    domainPayload: { magnitude: 5.4, magnitudeType: 'mb', depthKm: 10, status: 'reviewed', place: 'Test place', url: `https://earthquake.usgs.gov/earthquakes/eventpage/${id}`, network: 'us', sourceCode: '1', sourceFields: { ids } } });
+  let records = [];
+  const alerts = () => A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ quakes: true }), notify: (match) => { delivered.push(match.id); return true; }, storage: { getItem: (k) => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; } },
+    fetch: async () => ({ ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(60000), available: true, lastSuccessfulFetch: now } }) }) });
+  const step = async (...next) => { records = next; await alerts().check(); return [...delivered]; };
+  assert.deepEqual(await step(quake('ak1', ',ak1,')), ['ak1']);
+  assert.deepEqual(await step(quake('us1', ',ak1,us1,')), ['ak1'], 'another network took over');
+  assert.deepEqual(await step(quake('at1', ',us1,at1,')), ['ak1'], 'and another, without the first ID');
+  assert.deepEqual(await step(quake('at1', ',at1,'), quake('nc9', ',nc9,')), ['ak1', 'nc9'], 'a different one is news');
+  for (const odd of [null, 5, ',,', '<b>']) assert.deepEqual(await step(quake('nc9', odd)), ['ak1', 'nc9']);
 });
 
 test('bar alerts are bounded, expire on their own and reject unknown kinds', () => {
