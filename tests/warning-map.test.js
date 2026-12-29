@@ -164,6 +164,12 @@ test('warnings match the map area with the closest places, ignoring other levels
   // A summary whose place names differ from the area's still matches on its region and shared places.
   const highland = area('highland', 'YELLOW', 'WIND', [{ regionName: 'Highlands & Eilean Siar', subRegions: ['Eilean Siar', 'Highland'] }]);
   assert.equal(matchArea({ level: 'YELLOW', types: ['wind'], areas: [{ regionName: 'Highlands & Eilean Siar', subRegions: ['Na h-Eileanan Siar', 'Highland'] }] }, [highland]), highland);
+  // The two services name some regions differently (real names, 29 December 2026); a shared place still identifies the area.
+  const scotland = area('scotland', 'YELLOW', 'SNOW, ICE', [{ regionName: 'Grampian', subRegions: ['Aberdeenshire', 'Moray'] }, { regionName: 'SW Scotland, Lothian Borders', subRegions: ['West Lothian'] }]);
+  const borders = (places) => ({ level: 'YELLOW', types: ['snow, ice'], areas: [{ regionName: 'Dumfries, Galloway, Lothian & Borders', subRegions: places }] });
+  assert.equal(matchArea(borders(['West Lothian']), [scotland]), scotland);
+  assert.equal(matchArea(borders(['Edinburgh']), [scotland]), null, 'a renamed region without a shared place is not matched');
+  assert.equal(matchArea(borders([]), [scotland]), null, 'an unknown region without places is not matched');
   // Identical places fall back to the closest start time.
   const later = area('later', 'YELLOW', 'WIND', exact.domainPayload.affectedAreas, now + 86400000);
   assert.equal(matchArea(query('YELLOW', ['Gloucestershire', 'South Gloucestershire', 'Swindon', 'Wiltshire'], ['wind'], now + 86000000), [exact, later]), later);

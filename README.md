@@ -92,8 +92,8 @@ The **Hazards** buttons along the top open each view. A small dot on each button
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/weather-warnings.png" alt="Met Office weather warnings, including an amber wind warning, each with a Show on map button"></td>
-    <td width="50%"><img src="docs/screenshots/warning-map.png" alt="The UK warning map with an amber Storm Boelo wind warning open: when it starts, its period in UK local time, popup size buttons and a collapsible What to expect section, beside severity filters and a colour-coded list of areas"></td>
+    <td width="50%"><img src="docs/screenshots/weather-warnings.png" alt="Met Office weather warnings for snow and ice in Scotland, each with a Show on map button"></td>
+    <td width="50%"><img src="docs/screenshots/warning-map.png" alt="The UK warning map with a yellow snow and ice warning open: when it starts, its period in UK local time, popup size buttons and a collapsible What to expect section, beside severity filters and the list of affected areas"></td>
   </tr>
   <tr>
     <td align="center"><sub>UK warnings in their official colours</sub></td>

@@ -19,8 +19,12 @@
       const regions=new Map((p.affectedAreas||[]).map(a=>[placeKey(a.regionName),new Set(a.subRegions.map(placeKey))]));
       let regionsMatched=0,shared=0,differing=0,wholeRegion=false;
       for(const area of query.areas||[]){
-        const places=regions.get(placeKey(area.regionName));if(!places)continue;regionsMatched++;
-        const wanted=new Set(area.subRegions.map(placeKey));if(!wanted.size||!places.size)wholeRegion=true;
+        const wanted=new Set(area.subRegions.map(placeKey));
+        // The services name some regions differently: "Dumfries, Galloway, Lothian & Borders" is "SW Scotland, Lothian Borders"
+        // on the map. A place belongs to one region only, so a shared place identifies the region as well as its name does.
+        const places=regions.get(placeKey(area.regionName))||[...regions.values()].find(known=>[...wanted].some(place=>known.has(place)));
+        if(!places)continue;regionsMatched++;
+        if(!wanted.size||!places.size)wholeRegion=true;
         for(const place of wanted)if(places.has(place))shared++;else differing++;
         for(const place of places)if(!wanted.has(place))differing++;
       }
@@ -277,7 +281,7 @@
       if(!dialog.open)return;
       if(region.id!==ID){renderWorld();return;}
       const s=ctrl.state;$('warningMapRefresh').disabled=demo||s.loading;
-      $('warningMapStatus').textContent=demo?'Live warning areas are disabled in demo mode.':UI.healthMessage(s,ctrl.now(),'warning areas')+' Areas come from the Met Office public map service (beta); check the Met Office for current guidance.';
+      $('warningMapStatus').textContent=demo?'Live warning areas are disabled in demo mode.':UI.healthMessage(s,ctrl.now(),s.records?.length===1?'warning area':'warning areas')+' Areas come from the Met Office public map service (beta); check the Met Office for current guidance.';
       for(const update of updates)update(s.health,s.cached);
       const current=s.records.filter(r=>r.validTo>ctrl.now()).sort((a,b)=>({RED:2,AMBER:1,YELLOW:0}[a.domainPayload.badge])-({RED:2,AMBER:1,YELLOW:0}[b.domainPayload.badge]));
       // A warning opened from the list must be visible even if its level was hidden.
@@ -285,7 +289,7 @@
       if(target)levels.add(target.domainPayload.badge);
       const records=current.filter(r=>levels.has(r.domainPayload.badge));
       for(const chip of dialog.querySelectorAll('.severity-chip')){const level=chip.dataset.level;if(!level)continue;const count=current.filter(r=>r.domainPayload.badge===level).length;chip.textContent=`${level[0]+level.slice(1).toLowerCase()} ${count}`;chip.setAttribute('aria-pressed',String(levels.has(level)));}
-      if(!demo)$('warningMapStatus').textContent+=records.length===current.length?` ${current.length} current or future areas shown.`:` ${records.length} of ${current.length} current or future areas shown; other severity levels are hidden.`;
+      if(!demo)$('warningMapStatus').textContent+=records.length===current.length?` ${current.length} current or future area${current.length===1?'':'s'} shown.`:` ${records.length} of ${current.length} current or future areas shown; other severity levels are hidden.`;
       const years=[...new Set(records.map(r=>new Date(r.observedAt).getUTCFullYear()))];$('warningMapAttribution').textContent=source.attribution+(years.length?` · © Crown copyright ${years.join(', ')}, Met Office`:'');
       const next=[...levels].join()+C.canonical(records.map(r=>({id:r.id,geometry:r.geometry,p:r.domainPayload,start:r.validFrom,end:r.validTo})));
       if(!map)return;
