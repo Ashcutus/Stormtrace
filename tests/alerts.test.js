@@ -253,3 +253,13 @@ test('near a border every source is asked, one failure is said, and warnings wit
   place = { lat: -10, lon: -50 }; await alerts.check(); assert.deepEqual(alerts.state.status.warning, { uncovered: true }); assert.equal(alerts.state.matches.length, 0);
   assert.equal(C.warningAuthorities(['meteoalarm-austria', 'meteoalarm-germany']), 'MeteoAlarm Austria, Germany');
 });
+
+test('warnings whose areas are still missing are looked at again after a minute', async () => {
+  const timers = new Map(), told = []; let id = 0, partial = true;
+  const record = (geometry) => world('nws-warnings', 'WARNING', { geometry, validFrom: now - 1000, validTo: now + 3600000 });
+  const alerts = C.HazardAlerts.create({ now: () => now, getLocation: () => ({ lat: 40, lon: -84 }), getSettings: () => ({ warnings: true }), notify: (match) => { told.push(match.title); return true; },
+    setTimer: (task, ms) => { timers.set(id += 1, { task, ms }); return id; }, clearTimer: (key) => timers.delete(key),
+    sources: { warnings: async () => partial ? { records: [record(null)], partial: true } : { records: [record(square(-85, 39, -83, 41))] } } });
+  await alerts.start(); assert.deepEqual([...timers.values()].map(({ ms }) => ms).sort((a, b) => a - b), [60000, 300000]); assert.equal(alerts.state.status.warning.unplaced, 1); assert.equal(told.length, 0);
+  partial = false; await [...timers.values()].find(({ ms }) => ms === 60000).task(); assert.equal(told.length, 1); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [300000]); alerts.stop();
+});

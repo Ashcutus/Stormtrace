@@ -178,6 +178,7 @@ v[SHAPES_URL]=json.dumps(v['areas']);v[ALIASES_URL]=v['aliases']
 urls=URLS['nws-warnings'];v['alerts_raw']=v['alerts'];v[urls[0]]=json.dumps(v['alerts']);v[urls[1]]=json.dumps(v['zones'])
 p=PublicHazardProvider('nws-warnings',opener,lambda:v['now'])
 assert p.current()['records'] and any(url==urls[1] and 24<t<=25 for url,t in calls)
+import providers.public_hazards as H;H.AREA_PAUSE=0
 # The areas come in pages; one that is missing leaves the rest, and is asked for again after a minute.
 rows=v['zones']['features'];half=len(rows)//2;at=[v['now']];lost=[]
 def pages(request, timeout):
@@ -191,6 +192,10 @@ assert [r['geometry'] for r in p.current()['records']]==[r['geometry'] for r in 
 p=PublicHazardProvider('nws-warnings',pages,lambda:at[0]);lost.append(1);first=p.current();count=len(calls)
 assert first['partial'] and len(first['records'])==len(whole) and first['health']['available'];at[0]+=59000;p.current();assert len(calls)==count
 lost.clear();at[0]+=2000;assert not p.current().get('partial') and len(calls)>count
+# Without a word it can answer with no areas for a few seconds.
+answers=[{'type':'FeatureCollection'},{'type':'FeatureCollection','features':[]},v['zones']]
+found=nws_areas(lambda request,timeout:Response(json.dumps(answers.pop(0)).encode()),urls[1]);assert found['features']==rows and not answers
+asked=[];assert nws_areas(lambda request,timeout:(asked.append(1),Response(b'{"features":[]}'))[1],urls[1]) is None and len(asked)==3
 try:
  download(lambda *a,**k:Response(b'x'*101),urls[0],100)
  assert False

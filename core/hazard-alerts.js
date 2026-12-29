@@ -178,10 +178,10 @@
       const source = async (kind, id, load, then) => {
         const parts = held[kind];
         try {
-          const { records, components } = await load();
+          const { records, components, partial } = await load();
           if (!current()) return;
           const unreadable = (components || []).reduce((sum, item) => sum + (item.unreadable || 0), 0);
-          parts.set(id, { records, unreadable, checkedAt: now(), error: false });
+          parts.set(id, { records, unreadable, partial: partial === true, checkedAt: now(), error: false });
         } catch {
           if (!current()) return;
           parts.set(id, { ...parts.get(id), error: true, failedAt: now() });
@@ -196,7 +196,9 @@
         ...wanted('earthquake').map((id) => source('earthquake', id, () => sources.quakes())),
       ]);
       if (!current()) return state;
-      clearTimer(soon); soon = state.status.flood?.unchecked && timer ? setTimer(check, 60 * 1000) : null;
+      // Warnings whose areas have yet to arrive cannot be placed: they are looked at again soon.
+      const unfinished = state.status.flood?.unchecked || [...held.warning.values()].some((part) => part.partial);
+      clearTimer(soon); soon = unfinished && timer ? setTimer(check, 60 * 1000) : null;
       state.checking = false;
       onChange(state);
       return state;

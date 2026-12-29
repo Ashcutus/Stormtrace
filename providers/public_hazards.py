@@ -429,7 +429,7 @@ def normalize_nws(raw, fetched, known=None):
         except (HazardError, KeyError, TypeError, AttributeError):
             group['missing'] = True
     rows = areas.get('features') if isinstance(areas, dict) else None
-    complete, lost = isinstance(rows, list) and not exceeded(areas) and bool(rows or not warnings), 0
+    complete, lost = not warnings or bool(rows) and isinstance(rows, list) and not exceeded(areas), 0
     try:
         lost = read_each(rows if isinstance(rows, list) else [], read_area, HazardError)
     except HazardError:
@@ -479,16 +479,24 @@ def normalize_nws(raw, fetched, known=None):
     return unique(records, limit=5000), unreadable + lost, complete
 
 
+AREA_PAUSE = 3
+
+
 def nws_areas(opener, url):
-    """All pages of the area service, or what arrived of them, marked as not everything."""
-    rows, deadline = [], time.monotonic() + 25
-    for _page in range(5):
+    """All pages of the area service, or what arrived of them, marked as not everything. Its gaps last for seconds, so a
+    page that fails, or a list without any area, is asked for again."""
+    rows, misses, deadline = [], 0, time.monotonic() + 25
+    for _request in range(8):
         try:
             raw = json.loads(download(opener, url + (f'&resultOffset={len(rows)}' if rows else ''), 12_000_000, max(1, deadline - time.monotonic())))
             part = raw['features']
-            require(isinstance(part, list))
+            require(isinstance(part, list) and (part or rows))
         except (HazardError, HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
-            break
+            misses += 1
+            if misses > 2 or time.monotonic() + AREA_PAUSE + 1 > deadline:
+                break
+            time.sleep(AREA_PAUSE)
+            continue
         rows.extend(part)
         if not exceeded(raw):
             return dict(type='FeatureCollection', features=rows)
