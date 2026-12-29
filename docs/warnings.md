@@ -49,7 +49,7 @@ With a valid key, the view refreshes once a minute while it is open and visible.
 
 Warning colours always follow the official Met Office colours, whatever theme you use. Cancelled and expired warnings are not shown as current.
 
-If retrieval fails, Stormtrace keeps the last warnings it received and labels them as cached. A successful empty feed is shown differently from a failed check. An empty feed is not an all-clear. Use **Check the Met Office** for current information.
+If retrieval fails, Stormtrace keeps the last warnings it received and labels them as cached. A successful empty feed is shown differently from a failed check. An empty feed is not an all-clear. Use **Met Office warnings** for current information.
 
 ### Saved history
 
@@ -69,6 +69,6 @@ Warning areas are kept separate from lightning, radar and other weather layers, 
 
 ## Limitations
 
-- No new desktop notifications are sent for weather warnings.
+- This view sends no notifications itself. To hear about amber and red warnings for your location, tick them under **Also alert me about** in **Alerts near you**; that needs no key. See [Alerts near you](interface.md#alerts-near-you).
 - Relevance only describes your saved monitoring point, not your actual position or its uncertainty.
 - Internet delivery is best effort. For decisions about your safety, use the official Met Office service.

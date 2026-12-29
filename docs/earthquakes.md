@@ -6,7 +6,7 @@ While the view is open and visible, it refreshes once a minute. Demo mode does n
 
 ## Using the list
 
-Filter by the past hour, 6 hours or 24 hours, by minimum magnitude, or by place name. Events with an unknown magnitude are included under **All / unknown** and left out when you set a minimum magnitude.
+Filter by the past hour, 6 hours or 24 hours, by minimum magnitude, or by place name. Events with an unknown magnitude are included under **Any (including unknown)** and left out when you set a minimum magnitude.
 
 Each card shows:
 
@@ -38,7 +38,8 @@ Past-day earthquakes can also be shown on the main map, with official USGS Shake
 
 - This is not earthquake early warning. Early locations and magnitudes are preliminary and can change.
 - Detection and reporting vary by region.
-- There is no historical catalogue search, multi-day view, near-location alert or desktop notification.
+- There is no historical catalogue search or multi-day view.
+- To hear about earthquakes near you, tick them under **Also alert me about** in **Alerts near you**; see [Alerts near you](interface.md#alerts-near-you). Such an alert can come hours after the earthquake and says when it was.
 - Tsunami information in the source data is not presented as a tsunami warning. Use the [tsunami bulletins](hazards.md) view and local authorities for that.
 - Non-earthquake events, such as quarry blasts, are left out.
 

@@ -1202,7 +1202,7 @@
       const current = `v${result.currentVersion}`;
       const latest = `v${result.latestVersion}`;
       if (result.updateAvailable) {
-        setUpdateState("available", `${latest} is available`, `This installation is ${current}. Close Stormtrace, then run the command below.`);
+        setUpdateState("available", `${latest} is available`, `This installation is ${current}. Exit Stormtrace, then run the command below.`);
         els.updateCommand.hidden = false;
       } else if (result.developmentBuild) {
         setUpdateState("ahead", "Development build", `${current} is newer than the published ${latest}.`);
