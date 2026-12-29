@@ -53,7 +53,7 @@ Click the icon for a small card with the closest lightning, a storm or rain on i
 
 Closing the window normally stops Stormtrace and its alerts. Switch on **Keep watching when closed** and a small local service carries on checking for you, using far less memory than the window. What it sees is on the map when you open Stormtrace again. To stop it, choose **Stop watching** in the card, or **Exit** in the window (`Ctrl+Q`).
 
-![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts and hazard alert options](docs/screenshots/activity-monitoring.png)
+![The Alerts near you panel with an alert radius around a monitoring point, desktop alerts, rain timing, and alerts for storms, weather warnings, floods and earthquakes](docs/screenshots/activity-monitoring.png)
 
 ### 🌧️ See the rain
 
