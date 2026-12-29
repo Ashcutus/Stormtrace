@@ -24,10 +24,21 @@ test('USGS parity retains native fields, magnitude/depth, IDs, instants, network
 test('USGS rejects malformed dates/geometry, duplicate identities, bad links and incomplete collections in both runtimes',()=> {
   const inputs=[{}, {...fixture(),metadata:{generated:now,status:200,count:2}}];
   for(const value of [{time:'yesterday'},{mag:true},{url:'https://evil.example/test'},{updated:0}]) {const p=fixture();Object.assign(p.features[0].properties,value);inputs.push(p);}
-  for(const coords of [[0,91,5],[0,0],[0,0,'5']]) {const p=fixture();p.features[0].geometry.coordinates=coords;inputs.push(p);}
-  const duplicate=fixture();duplicate.features.push(structuredClone(duplicate.features[0]));duplicate.metadata.count=2;inputs.push(duplicate);
+  for(const coords of [[0,91,5],[0],[0,0,'5'],[0,0,5,6]]) {const p=fixture();p.features[0].geometry.coordinates=coords;inputs.push(p);}
   for(const p of inputs) {assert.throws(()=>normalizeEarthquakes(p,now));assert.throws(()=>python(p));}
   for(const url of ['https://earthquake.usgs.gov@evil.example/earthquakes/eventpage/test','http://earthquake.usgs.gov/earthquakes/eventpage/test','https://earthquake.usgs.gov/earthquakes/eventpage/test?x=1']) assert.throws(()=>earthquakeLink(url));
+});
+test('one odd earthquake does not hide the others, and one without a depth stays in the list',()=> {
+  const day=(changes)=> {const p=fixture();for(const [i,change] of changes.entries()) {const f=structuredClone(p.features[0]);f.id=`odd${i}`;change(f);p.features.push(f);}p.metadata.count=p.features.length;return p;};
+  const payload=day([f=>{f.geometry.coordinates[2]=null;},f=>{f.geometry.coordinates=f.geometry.coordinates.slice(0,2);},f=>{f.properties.time='yesterday';},f=>{f.id='test001';}]);
+  const result=normalizeEarthquakes(payload,now);assert.deepEqual(result,python(payload));
+  assert.deepEqual(result.records.map((r)=>[r.id,r.domainPayload.depthKm,r.geometry.coordinates.length]),[['test001',12.5,3],['odd0',null,2],['odd1',null,2]]);
+  assert.equal(result.components[0].unreadable,2);
+  const batch={configured:true,...structuredClone(result),health:C.health(60000)};assert.equal(Q.validBatch(batch).records.length,3);
+  // The window's own check keeps the rest too.
+  batch.records[1].domainPayload.url='https://evil.example/';Q.validBatch(batch);assert.deepEqual(batch.records.map((r)=>r.id),['test001','odd1']);assert.equal(batch.components[0].unreadable,3);
+  assert.equal(normalizeEarthquakes(fixture(),now).components,undefined);
+  const many=day(Array.from({length:5},()=>(f)=>{f.properties.time=null;}));assert.throws(()=>normalizeEarthquakes(many,now));assert.throws(()=>python(many));
 });
 test('public transport coalesces, caches, detects stale source generation, isolates failures and recovers',async()=> {
   let clock=now,calls=0,payload=fixture(),fail=false;

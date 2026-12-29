@@ -61,7 +61,8 @@ configure_webkit_rendering() {
 }
 
 stop_managed_server() {
-  local pid cmdline
+  local pid
+  local -a command
 
   if systemctl --user is-active --quiet stormtrace-receiver.service 2>/dev/null; then
     systemctl --user stop stormtrace-receiver.service || return 1
@@ -79,8 +80,14 @@ stop_managed_server() {
     server_responding && return 1
     return 0
   fi
-  cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline")
-  [[ $cmdline == *"/server.js"* || $cmdline == *"/server.py"* ]] || return 1
+  mapfile -d '' -t command <"/proc/$pid/cmdline"
+  # Process numbers are used again, so this one may belong to another program by now, even to an editor with the server's
+  # file open. Only Node or Python running that file is meant.
+  if [[ ! ${command[0]:-} =~ (^|/)(node|nodejs|python[0-9.]*)$ || ( ${command[1]:-} != "$APP_DIR/server.js" && ${command[1]:-} != "$APP_DIR/server.py" ) ]]; then
+    rm -f "$RUNTIME_DIR/server.pid"
+    server_responding && return 1
+    return 0
+  fi
   kill "$pid" 2>/dev/null || return 1
   for _ in {1..20}; do
     if ! kill -0 "$pid" 2>/dev/null; then

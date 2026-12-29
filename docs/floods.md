@@ -41,7 +41,7 @@ England warning areas can also be shown on the main map. See [map layers](map-ha
 ## Limitations
 
 - Live coverage is England only. It is not UK-wide.
-- The list does not check whether your saved monitoring point is affected, and there are no flood notifications.
+- The list itself does not check whether your saved location is affected. To hear about flood warnings (not flood alerts) for your location, tick them under **Also alert me about** in **Alerts near you**; see [Alerts near you](interface.md#alerts-near-you).
 - River levels and flood forecasts are not shown.
 - The Environment Agency API is a beta service with no service-level guarantee and does not replace official warning channels. Use [GOV.UK flood warnings](https://check-for-flooding.service.gov.uk/alerts-and-warnings) for decisions about your safety.
 

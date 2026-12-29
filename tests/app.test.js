@@ -265,7 +265,7 @@ test("window changes refresh statistics immediately and binary rate counts honor
   app.advance(0);
   assert.equal(app.els.globalRate.textContent, "1");
   assert.equal(app.els.rateTrend.textContent, "↑ 200% in 5 min");
-  assert.match(app.els.hotspotList.innerHTML, /9 flashes/);
+  assert.match(app.els.hotspotList.innerHTML, /11 flashes/, "the last hour, as its title says");
   app.selectWindow("60");
   app.advance(0);
   assert.match(app.els.hotspotList.innerHTML, /11 flashes/);

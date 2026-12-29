@@ -20,12 +20,15 @@
   const core = globalThis.StormtraceCore;
   const platform = globalThis.StormtracePlatform;
   const providerRegistry = new core.ProviderRegistry();
+  // Lightning goes by the real time, even when this computer's clock is wrong.
+  const clock = new core.CorrectedClock({ ask: async () => (await (await fetch("/api/clock", { cache: "no-store", signal: AbortSignal.timeout(20000) })).json()).offset, onChange: clockCorrected });
   const satelliteProviders = [
-    new core.GoesLightningProvider({ id: "goes19", log: globalThis.StormtraceProviders.log }),
-    new core.GoesLightningProvider({ id: "goes18", log: globalThis.StormtraceProviders.log }),
-    new core.MeteosatLightningProvider({ decodeImage: globalThis.StormtraceLightningFeed.decodeImage, log: globalThis.StormtraceProviders.log }),
+    new core.GoesLightningProvider({ id: "goes19", now: clock.now, log: globalThis.StormtraceProviders.log }),
+    new core.GoesLightningProvider({ id: "goes18", now: clock.now, log: globalThis.StormtraceProviders.log }),
+    new core.MeteosatLightningProvider({ now: clock.now, decodeImage: globalThis.StormtraceLightningFeed.decodeImage, log: globalThis.StormtraceProviders.log }),
   ];
   const placeProvider = providerRegistry.register(new core.NominatimProvider({ log: globalThis.StormtraceProviders.log }));
+  const VECTOR_STYLE = "/client/map-style.json";
   const isDemo = new URLSearchParams(location.search).get("demo") === "1";
 
   const FALLBACK_PALETTE = {
@@ -138,6 +141,7 @@
   const state = {
     map: null,
     tileLayer: null,
+    baseMap: null,
     strikeLayer: null,
     flashLayer: null,
     activeFlashes: 0,
@@ -247,7 +251,7 @@
     initMap();
     if (!state.welcomeSeen && !isDemo) $('#welcomeDialog')?.showModal?.();
     globalThis.StormtraceRadar.mountRadar({ map: state.map, demo: isDemo });
-    mapHazards = globalThis.StormtraceMapHazards.mount({ map: state.map, demo: isDemo });
+    mapHazards = globalThis.StormtraceMapHazards.mount({ map: state.map, demo: isDemo, notify: toast });
     startHazardAlerts();
     globalThis.StormtraceEarthquakes.mountEarthquakes({ map: state.map, demo: isDemo, mapHazards });
     await startReceiver();
@@ -357,29 +361,49 @@
       preferCanvas: true,
     });
 
-    const useRasterMap = () => {
+    const keepMap = (again) => {
+      state.baseMap?.stop();
+      return state.baseMap = globalThis.StormtraceBaseMap.keepLoaded({
+        again, onLoaded: () => { els.mapMessage.hidden = true; },
+        onProblem: () => showMapMessage("Map not loaded", "The map service could not be reached. Stormtrace keeps trying."),
+      });
+    };
+    const useRasterMap = (slow = false) => {
       // Software-rendered WebKit installations may not support WebGL2.
       if (state.tileLayer) state.map.removeLayer(state.tileLayer);
+      const kept = keepMap(() => tiles.redraw());
       state.tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19, crossOrigin: true,
-      }).addTo(state.map);
+      });
+      const tiles = state.tileLayer;
+      tiles.on("tileload", () => kept.loaded()).on("tileerror", () => kept.failed()).addTo(state.map);
       applyMapAppearance();
-      toast("Standard map loaded", "The detailed map needs WebGL2, so standard map tiles are shown. Search results still use English.");
+      toast("Standard map loaded", `${slow ? "The detailed map took too long to load" : "The detailed map needs WebGL2"}, so standard map tiles are shown. Search results still use English.`);
     };
+    window.addEventListener("online", () => state.baseMap?.refresh());
     try {
       // MapLibre 6 needs WebGL2 and reports its absence as an event, not an exception.
       if (!UI.vectorMapAvailable()) throw new Error("vector map unavailable");
       state.tileLayer = L.maplibreGL({
-        style: "/client/map-style.json",
+        style: VECTOR_STYLE,
         attributionControl: false,
       }).addTo(state.map);
       // Safety net: a WebGL failure or a map that never loads (for example a
       // blocked module worker) falls back to raster tiles instead of a blank map.
       const vector = state.tileLayer, gl = vector.getMaplibreMap?.();
       let loaded = false;
+      const kept = keepMap(() => gl.setStyle(VECTOR_STYLE, { diff: false }));
       gl?.once?.("load", () => { loaded = true; });
-      gl?.on?.("error", (event) => { if (!loaded && /webgl|context/i.test(String(event?.error?.message || event?.message || ""))) { if (state.tileLayer === vector) useRasterMap(); } });
-      setTimeout(() => { if (!loaded && state.tileLayer === vector) useRasterMap(); }, 30000);
+      // The description of the map can arrive while every piece of it fails: only a piece makes it a map.
+      gl?.on?.("sourcedata", (event) => { if (event.sourceId === "openmaptiles" && event.tile) kept.loaded(); });
+      gl?.on?.("error", (event) => {
+        if (state.tileLayer !== vector) return;
+        const { message = event?.message, status } = event?.error || {};
+        if (/webgl|context/i.test(String(message || ""))) { if (!loaded) useRasterMap(); }
+        // A tile the service does not have is no trouble; no answer is.
+        else if (!(status >= 400 && status < 500)) kept.failed();
+      });
+      setTimeout(() => { if (!loaded && !kept.missing && state.tileLayer === vector) useRasterMap(true); }, 30000);
     } catch (error) {
       useRasterMap();
     }
@@ -528,7 +552,7 @@
     els.paletteGrid.querySelectorAll('input[type="color"]').forEach((input) => {
       input.addEventListener("input", () => {
         const key = input.dataset.paletteKey;
-        state.customPalette = { ...(state.customPalette || editablePalette(state.systemPalette)), [key]: input.value };
+        paletteDraft = { ...(paletteDraft || state.customPalette || editablePalette(state.systemPalette)), [key]: input.value };
         input.nextElementSibling.textContent = input.value;
         $("#appearanceState").textContent="Colour edits are pending. Select Apply custom colours to use and save them; closing leaves the applied colours unchanged.";
       });
@@ -540,6 +564,7 @@
     });
     els.applyCustomTheme.addEventListener("click", () => {
       state.themeSource = "custom";
+      if (paletteDraft) state.customPalette = paletteDraft;
       applyActivePalette();
       saveSettings();
       syncThemeDialog();
@@ -728,10 +753,11 @@
     const root = document.documentElement;
     const variables = {
       "--bg": palette.bg, "--surface": palette.surface, "--surface-2": palette.surface2,
-      "--surface-3": palette.surface3, "--text": palette.text, "--bright-text": palette.brightText,
+      "--surface-3": palette.surface3, "--text": readable(palette.text, palette), "--bright-text": palette.brightText,
+      "--text-secondary": readable(mixHex(palette.text, palette.muted, 0.28), palette), "--text-tertiary": readable(mixHex(palette.text, palette.muted, 0.48), palette),
       "--muted": palette.muted, "--muted-2": palette.muted2, "--violet": palette.violet,
-      "--violet-bright": palette.violetBright, "--magenta": palette.magenta, "--cyan": palette.cyan,
-      "--blue": palette.blue, "--yellow": palette.yellow, "--danger": palette.danger,
+      "--violet-bright": readable(palette.violetBright, palette), "--magenta": palette.magenta, "--cyan": palette.cyan,
+      "--blue": palette.blue, "--yellow": palette.yellow, "--danger": readable(palette.danger, palette),
       "--line": palette.line, "--line-bright": palette.lineBright,
     };
     Object.entries(variables).forEach(([key, value]) => root.style.setProperty(key, value));
@@ -745,6 +771,11 @@
       .forEach(([key, value]) => root.style.setProperty(key, value));
     updateLocationLayers();
     scheduleRender();
+  }
+
+  /** The theme's own text colour, shifted only as far as it takes to read on each of the page's surfaces. */
+  function readable(colour, palette) {
+    return ["bg", "surface", "surface2", "surface3"].reduce((text, surface) => ensureContrast(text, toHexColor(palette[surface], FALLBACK_PALETTE[surface]), 4.5), toHexColor(colour, FALLBACK_PALETTE.text));
   }
 
   // Dialogs and popups need opaque, high-contrast surfaces in every palette.
@@ -785,7 +816,9 @@
   }
 
   function ensureContrast(foreground, background, minimum) {
-    const target = colorLuminance(background) > 0.4 ? "#000000" : "#ffffff";
+    let target = colorLuminance(background) > 0.4 ? "#000000" : "#ffffff";
+    // On a middling background only one of the two may be able to reach it.
+    if (contrastRatio(target, background) < minimum) target = contrastRatio("#000000", background) > contrastRatio("#ffffff", background) ? "#000000" : "#ffffff";
     let colour = toHexColor(foreground, target);
     for (let step = 0; step < 10 && contrastRatio(colour, background) < minimum; step++) colour = mixHex(colour, target, 0.25);
     return colour;
@@ -822,7 +855,10 @@
     if (state.themeSource === "system") toast("Following Omarchy", `${state.systemPalette.name} is now driving Stormtrace.`);
   }
 
+  /** Colours being tried in the dialog. Whenever it shows the applied ones again, these are forgotten. */
+  let paletteDraft = null;
   function syncThemeDialog() {
+    paletteDraft = null;
     if (!els.paletteGrid) return;
     els.currentThemeName.textContent = state.systemPalette.name || "Current system theme";
     const modeSelect = $("#themeMode");
@@ -874,6 +910,7 @@
     els.statusDot.className = `pulse-dot ${kind === "live" ? "live" : kind === "error" ? "error" : kind === "paused" ? "paused" : ""}`;
     els.statusLabel.textContent = label;
     els.statusDetail.textContent = detail;
+    els.statusDetail.title = detail; // A narrow header cuts it short.
   }
 
   globalThis.StormtraceDiagnostics?.start(() => ({ markers: state.strikeMarkers.size, strikes: state.strikes.size, pendingWrites: state.pendingWrites.size, paused: Number(state.monitoringPaused) }));
@@ -905,14 +942,42 @@
     return core.satellitesInView({ south: lat - height, north: lat + height, west: lon - width, east: lon + width }, 4);
   }
 
-  function showLightningStatus({ watching, failed, gaps = [], waiting }) {
+  /** Minutes and direction, for example "3 min fast"; empty for a clock that is right. */
+  function clockError() {
+    const minutes = Math.round(Math.abs(clock.offset) / 60000);
+    return minutes ? `${minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} hours`} ${clock.offset < 0 ? "fast" : "slow"}` : "";
+  }
+  function clockCorrected() {
+    if (clockError()) toast(`This computer's clock is ${clockError()}`, "Lightning and its alerts allow for that. Set the clock to put the other times right.");
+    // What was asked for, looked at or left out with the wrong time gets another turn.
+    const waiting = unsure; unsure = [];
+    for (const satellite of new Set(waiting.map((item) => item.satellite))) alertNearestLightning(satellite, waiting.filter((item) => item.satellite === satellite).map((item) => item.record));
+    if (state.db && clock.offset < 0) loadHistory().catch(reportStorageError);
+    if (!isDemo && !state.monitoringPaused) lightningFeed.start();
+  }
+
+  /** Whether a satellite over the saved place has nothing recent to say, or none is there. Then "0" would be a guess. */
+  function homeIsUnwatched() {
+    if (isDemo) return "";
+    const ids = [...homeSatellites()];
+    if (!ids.length || ids.some((id) => !state.satelliteClock.has(id))) return "—";
+    return ids.some((id) => core.satelliteSilent(id, state.satelliteClock.get(id), clock.now())) ? "No data" : "";
+  }
+
+  function showLightningStatus({ watching, failed, stopped = [], gaps = [], waiting }) {
     if (state.monitoringPaused) return;
+    clock.refresh();
+    scheduleStats(); // An answer that does not come changes what can be said about the last hour, too.
+    const list = (names) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+    // What is wrong comes first: a narrow header cuts the end off.
+    const trouble = [stopped.length ? `No new data from ${list(stopped)}` : "", failed.length ? `Could not reach ${list(failed)}` : ""].filter(Boolean).join(" · ");
     if (!watching.length) setStatus("paused", "No coverage here", "No free lightning satellite watches this area");
-    else if (failed.length === watching.length) setStatus("error", "Reconnecting", `${failed.join(" and ")} could not be reached`);
-    else if (failed.length) setStatus("error", "Degraded", `${failed.join(" and ")} could not be reached`);
-    else if (gaps.length) setStatus("error", "Degraded", `Some ${gaps.join(" and ")} data is missing`);
+    else if (failed.length === watching.length) setStatus("error", "Reconnecting", trouble);
+    else if (stopped.length + failed.length === watching.length) setStatus("error", "No live data", trouble);
+    else if (trouble) setStatus("error", "Degraded", trouble);
+    else if (gaps.length) setStatus("error", "Degraded", `Some data is missing from ${list(gaps)}`);
     else if (waiting.length === watching.length) setStatus("connecting", "Connecting", "Loading recent lightning…");
-    else setStatus("live", "Live", watching.join(" · "));
+    else setStatus("live", "Live", `${watching.join(" · ")}${clockError() ? ` · this clock is ${clockError()}` : ""}`);
   }
 
   /** Two parts of one storm cell: all their flashes, at the middle of them. */
@@ -929,7 +994,8 @@
 
   function receiveLightning({ provider, records, since = null, until = null, complete, first, health }) {
     state.providerHealth[provider.id] = health;
-    if (Number.isFinite(until)) state.satelliteClock.set(provider.satellite.id, until);
+    // Zero: it answers, and has had nothing for as far back as was asked.
+    if (Number.isFinite(until)) state.satelliteClock.set(provider.satellite.id, until); else if (!state.satelliteClock.has(provider.satellite.id)) state.satelliteClock.set(provider.satellite.id, 0);
     // Starting again: count from nothing, next to what the archive holds.
     if (since !== null) for (const [id, cell] of state.counted) if (cell.satellite === provider.satellite.id) state.counted.delete(id);
     countFlashes(provider.satellite, records, since);
@@ -966,19 +1032,23 @@
 
   let alerted = null;
   const ALERTED_KEY = "stormtrace:lightning-alerted";
+  // Lightning near the place that came before the clock was checked. With a wrong clock it looks too old or still to come.
+  let unsure = [];
   /**
    * One alert for the nearest new lightning. After a restart the last minutes are downloaded again, so the files that were
    * already looked at for this place are remembered.
    */
   function alertNearestLightning(satellite, records) {
     if (!state.userLocation || !state.notificationsEnabled) return;
-    const oldest = Date.now() - alertMaxAge(satellite.id), place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
+    const now = clock.now(), oldest = now - alertMaxAge(satellite.id), newest = now + ALERT_CLOCK_SKEW_MS, place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
     if (!alerted) try { alerted = JSON.parse(platform.settingsStorage.getItem(ALERTED_KEY)); } catch { alerted = null; }
     if (alerted?.place !== place || !Array.isArray(alerted.files)) alerted = { place, files: [] };
+    unsure = clock.known ? [] : [...unsure, ...records.filter((record) => strikeDistance(record) <= state.radiusMiles).map((record) => ({ satellite, record }))].slice(-500);
     const before = new Set(alerted.files), files = new Set();
     let nearest = null, distance = state.radiusMiles;
     for (const record of records) {
-      if ((record.latest ?? record.time) < oldest) continue;
+      const seen = record.latest ?? record.time;
+      if (seen < oldest || seen > newest) continue;
       const away = strikeDistance(record), file = `${satellite.id}:${record.provenance?.observedAt}`;
       if (away > state.radiusMiles || before.has(file)) continue;
       files.add(file);
@@ -998,7 +1068,7 @@
     const moments = new Map();
     for (const record of records) { const time = Math.floor((record.latest ?? record.time) / 10000) * 10000; moments.set(time, (moments.get(time) || 0) + record.flashes); }
     // A Meteosat picture is the whole of its moment, so it replaces what was there; GOES files add up.
-    const oldest = Date.now() - 30 * 60 * 1000, again = (time) => since !== null ? time >= since : satellite.id === "meteosat" && moments.has(time);
+    const oldest = clock.now() - 30 * 60 * 1000, again = (time) => since !== null ? time >= since : satellite.id === "meteosat" && moments.has(time);
     state.flashCounts = state.flashCounts.filter((entry) => entry.time >= oldest && !(entry.satellite === satellite.id && again(entry.time)));
     for (const [time, flashes] of moments) if (time >= oldest) state.flashCounts.push({ satellite: satellite.id, time, flashes });
   }
@@ -1006,7 +1076,7 @@
   /** Cells whose five minutes are over are written down once, not at every update. */
   function settleCells(all = false) {
     if (isDemo || !state.openCells.size) return;
-    const now = Date.now(), done = [];
+    const now = clock.now(), done = [];
     for (const [id, cell] of state.openCells) if (all || core.cellSettled(cell, now)) { done.push(cell); state.openCells.delete(id); }
     if (done.length && state.db) storeStrikes(done);
   }
@@ -1024,7 +1094,7 @@
   let archivedAt = 0;
   /** Joins storm cells that are no longer recent into hourly ones, in memory and in the archive. */
   function archiveOlderCells(force = false) {
-    const now = Date.now();
+    const now = clock.now();
     if (!force && now - archivedAt < 5 * 60 * 1000) return;
     archivedAt = now;
     for (const [id, cell] of state.counted) if (cell.time < now - 30 * 60 * 1000) state.counted.delete(id);
@@ -1058,6 +1128,7 @@
   }
 
   function reconnectFeed() {
+    state.baseMap?.refresh();
     if (state.monitoringPaused) {
       toast("Lightning paused", "Use the play control or press P to resume the lightning feed.");
       return;
@@ -1141,7 +1212,7 @@
       const current = `v${result.currentVersion}`;
       const latest = `v${result.latestVersion}`;
       if (result.updateAvailable) {
-        setUpdateState("available", `${latest} is available`, `This installation is ${current}. Close Stormtrace, then run the command below.`);
+        setUpdateState("available", `${latest} is available`, `This installation is ${current}. Exit Stormtrace, then run the command below.`);
         els.updateCommand.hidden = false;
       } else if (result.developmentBuild) {
         setUpdateState("ahead", "Development build", `${current} is newer than the published ${latest}.`);
@@ -1168,7 +1239,7 @@
   }
 
   function ingestStrikes(rawStrikes, isNew = false, persist = true) {
-    const cutoff = Date.now() - HISTORY_HOURS * 60 * 60 * 1000;
+    const cutoff = clock.now() - HISTORY_HOURS * 60 * 60 * 1000;
     const additions = [];
 
     for (const raw of rawStrikes) {
@@ -1198,7 +1269,7 @@
 
   function flashStrikes(strikes) {
     if (!state.flashLayer || document.hidden || state.monitoringPaused || $("#mapLightning")?.checked === false) return;
-    const now = Date.now();
+    const now = clock.now();
     const mapBounds = state.map.getBounds();
     const bounds = { south: mapBounds.getSouth(), north: mapBounds.getNorth(), west: mapBounds.getWest(), east: mapBounds.getEast() };
     // Newest first, so a large packet flashes its latest strikes when the cap is reached.
@@ -1256,7 +1327,7 @@
   }
 
   function trimMemory() {
-    const cutoff = Date.now() - HISTORY_HOURS * 60 * 60 * 1000;
+    const cutoff = clock.now() - HISTORY_HOURS * 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
     let index = state.strikeTimelineStart;
     while (index < timeline.length && (timeline[index].time < cutoff || state.strikes.size > MAX_STORED_STRIKES)) {
@@ -1301,7 +1372,7 @@
 
   function selectedCutoff() {
     const minutes = state.selectedWindow === "live" ? LIVE_WINDOW_MINUTES : Number(state.selectedWindow);
-    return Date.now() - minutes * 60 * 1000;
+    return clock.now() - minutes * 60 * 1000;
   }
 
   function scheduleRender() {
@@ -1326,7 +1397,7 @@
       state.lastStatsUpdate = Date.now();
       const windowStart = timelineIndexAtOrAfter(selectedCutoff());
       updateRate(windowStart);
-      updateHotspots(state.strikeTimeline, windowStart);
+      updateHotspots(state.strikeTimeline, timelineIndexAtOrAfter(clock.now() - 60 * 60 * 1000 - WINDOW_REACH_MS));
       updateProximityStats();
     }, delay);
   }
@@ -1364,7 +1435,7 @@
     toRender.reverse();
     const renderIds = new Set();
     for (const strike of toRender) renderIds.add(strike.id);
-    const now = Date.now();
+    const now = clock.now();
 
     for (const [id, marker] of state.strikeMarkers) {
       if (renderIds.has(id)) continue;
@@ -1486,7 +1557,7 @@
     return { color: age.stroke, fillColor: age.old, radius: 3.6 + extra, opacity: 0.55, fillOpacity: 0.66 };
   }
 
-  function updateStrikeMarkerVisual(marker, strike, now = Date.now()) {
+  function updateStrikeMarkerVisual(marker, strike, now = clock.now()) {
     if (!marker || !strike) return;
     const selected = state.selectedStrikeId === strike.id;
     const hovered = state.hoveredStrikeId === strike.id;
@@ -1567,12 +1638,12 @@
   }
 
   function timelineRate(start) {
-    const now = Date.now(), recentStart = Math.max(start, timelineIndexAtOrAfter(now - 5 * 60 * 1000)), previousStart = Math.max(start, timelineIndexAtOrAfter(now - 10 * 60 * 1000));
+    const now = clock.now(), recentStart = Math.max(start, timelineIndexAtOrAfter(now - 5 * 60 * 1000)), previousStart = Math.max(start, timelineIndexAtOrAfter(now - 10 * 60 * 1000));
     return { recent: state.strikeTimeline.length - recentStart, previous: recentStart - previousStart };
   }
 
   function updateHotspots(strikes, start) {
-    const now = Date.now();
+    const now = clock.now();
     const cutoff = now - 60 * 60 * 1000;
     const recentCutoff = now - 10 * 60 * 1000;
     const groups = new Map();
@@ -1608,7 +1679,7 @@
     }
 
     els.hotspotFocus.disabled = false;
-    const max = state.hotspots[0].count;
+    const max = state.hotspots[0].count, focused = document.activeElement?.closest?.(".hotspot-row")?.dataset.index;
     els.hotspotList.innerHTML = state.hotspots.map((hotspot, index) => `
       <div class="hotspot-row" data-index="${index}" role="button" tabindex="0">
         <span class="hotspot-rank">${String(index + 1).padStart(2, "0")}</span>
@@ -1618,6 +1689,8 @@
         </div>
       </div>
     `).join("");
+    // New rows would otherwise take the keyboard's place away.
+    if (focused !== undefined) els.hotspotList.querySelector(`[data-index="${focused}"]`)?.focus();
   }
 
   function focusHotspot(index) {
@@ -1841,7 +1914,7 @@
     }).addTo(state.rangeLayer);
     L.marker([state.userLocation.lat, state.userLocation.lon], {
       icon: L.divIcon({ className: "", html: '<div class="home-marker"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }),
-      zIndexOffset: 1000,
+      zIndexOffset: 1000, interactive: false, keyboard: false, // It has nothing to open.
     }).addTo(state.homeLayer);
     updateLocationUI();
   }
@@ -1851,7 +1924,7 @@
       state.notificationsEnabled = false;
       updateNotificationUI();
       saveSettings();
-      toast("Lightning notifications paused", `Your ${state.radiusMiles}-mile monitoring radius remains configured.`);
+      toast("Desktop alerts off", "This includes the hazards ticked below. Your radius and choices are kept.");
       return;
     }
 
@@ -1868,18 +1941,18 @@
     state.notificationsEnabled = permission === "granted";
     updateNotificationUI();
     saveSettings();
-    if (state.notificationsEnabled) toast("Proximity alerts armed", `You’ll be notified about strikes within ${state.radiusMiles} miles.`);
+    if (state.notificationsEnabled) toast("Desktop alerts on", `You’ll be notified about lightning within ${state.radiusMiles} miles, and about anything ticked below.`);
     else toast("Permission needed", "Enable desktop notifications for Stormtrace.");
   }
 
   function updateNotificationUI() {
     els.notificationToggle.checked = state.notificationsEnabled;
     const permission = platform.notificationAdapter.permission();
-    if (els.notificationState) els.notificationState.textContent = permission === "denied" ? "Blocked by the system" : !state.notificationsEnabled ? "Off" : lightningIsWatchedHere() ? `On · within ${state.radiusMiles} mi` : "On · not for lightning";
+    if (els.notificationState) els.notificationState.textContent = permission === "denied" ? "Blocked by the system" : !state.notificationsEnabled ? "Off" : permission !== "granted" ? "Permission needed" : lightningIsWatchedHere() ? `On · within ${state.radiusMiles} mi` : "On · not for lightning";
     if (permission === "denied") {
       els.permissionNote.textContent = "Desktop notifications are blocked. Location stays on this device.";
     } else if (state.notificationsEnabled) {
-      els.permissionNote.textContent = `Armed with a 2-minute cooldown. Location and alerts remain on this device.`;
+      els.permissionNote.textContent = "At most one lightning alert every two minutes. Your location and alerts stay on this device.";
     } else {
       els.permissionNote.textContent = "Notifications remain on this device. Monitoring points and distance calculations stay local. External maps, search and system location may make network requests.";
     }
@@ -1900,11 +1973,11 @@
       els.closestStrike.textContent = "—";
       return;
     }
-    const cutoff = Date.now() - 60 * 60 * 1000;
+    const cutoff = clock.now() - 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
     const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
     let nearbyCount = 0;
-    let closestDistance = Infinity;
+    let closestDistance = Infinity, closestIsRough = false; // Satellites place lightning to about 10 km.
     let newestNearby = 0;
     for (let index = start; index < timeline.length; index += 1) {
       const strike = timeline[index];
@@ -1916,12 +1989,12 @@
         const seen = (strike.latest ?? strike.time) + (SATELLITE_DELAY[strike.satellite] ?? 0);
         if (seen > newestNearby) newestNearby = seen;
       }
-      if (distance < closestDistance) closestDistance = distance;
+      if (distance < closestDistance) { closestDistance = distance; closestIsRough = Boolean(strike.satellite); }
     }
     // Worked out afresh, so moving the place or the radius also changes what the bar says.
     state.lastNearbyStrikeAt = newestNearby;
-    els.nearbyCount.textContent = nearbyCount.toLocaleString();
-    els.closestStrike.textContent = Number.isFinite(closestDistance) ? formatMiles(closestDistance) : "—";
+    els.nearbyCount.textContent = nearbyCount ? nearbyCount.toLocaleString() : homeIsUnwatched() || "0";
+    els.closestStrike.textContent = Number.isFinite(closestDistance) ? `${closestIsRough ? "~" : ""}${formatMiles(closestDistance)}` : "—";
     publishBarStatus();
   }
 
@@ -1930,7 +2003,7 @@
     if (!globalThis.StormtraceHazardAlerts) return;
     hazardAlerts ||= globalThis.StormtraceHazardAlerts.create({
       getLocation: () => state.userLocation, getSettings: () => state.hazardAlerts,
-      notify: deliverHazardAlert, onChange: renderHazardAlerts, demo: isDemo,
+      notify: deliverHazardAlert, onChange: renderHazardAlerts, now: clock.now, demo: isDemo,
     });
     hazardAlerts.start();
   }
@@ -1957,10 +2030,11 @@
       const parts = Object.entries(alertState.status).map(([kind, status]) => {
         const count = alertState.matches.filter((m) => m.kind === kind).length;
         if (status.error && !status.checkedAt) return `${HAZARD_LABELS[kind]}: check failed, retrying`;
-        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} areas still to check)` : ""}${status.error ? " (last check failed)" : ""}`;
+        return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : status.unreadable ? "none found" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} ${status.unchecked === 1 ? "area" : "areas"} still to check)` : ""}${status.unreadable ? ` (${status.unreadable} could not be read)` : ""}${status.error ? " (last check failed)" : ""}`;
       });
       const checked = Math.max(0, ...Object.values(alertState.status).map((s) => s.checkedAt || 0));
-      node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}`;
+      const vague = state.userLocation.source !== "manual" && state.userLocation.accuracy >= 1000 ? state.userLocation.accuracy : 0;
+      node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}${vague ? ` Your location is only known to within ${formatMiles(vague / 1609.344)}, so check the maps for warnings close by.` : ""}`;
     }
     publishBarStatus();
   }
@@ -1968,7 +2042,7 @@
   // The bar shows the most urgent current alert: nearby lightning first, then hazards.
   function currentBarAlert() {
     if (!state.userLocation) return null;
-    if (Date.now() - state.lastNearbyStrikeAt < 10 * 60 * 1000) return { kind: "lightning", title: `Lightning within ${state.radiusMiles} miles` };
+    if (clock.now() - state.lastNearbyStrikeAt < 10 * 60 * 1000) return { kind: "lightning", title: `Lightning within ${state.radiusMiles} miles` };
     const match = hazardAlerts?.state.matches[0];
     return match ? { kind: match.kind, title: match.title } : null;
   }
@@ -1984,12 +2058,12 @@
 
   function checkProximityAlert(strike) {
     if (!state.notificationsEnabled || !state.userLocation || platform.notificationAdapter.permission() !== "granted") return;
-    const age=Date.now()-(strike.latest ?? strike.time);
+    const age=clock.now()-(strike.latest ?? strike.time);
     if (!Number.isFinite(strike.time) || age < -ALERT_CLOCK_SKEW_MS || age > alertMaxAge(strike.satellite) || !Number.isFinite(strike.provenance?.observedAt) || strike.provenance.transformations?.includes('time-inferred-from-fetch')) return;
-    if (Date.now() - state.lastAlertAt < ALERT_COOLDOWN_MS) return;
+    if (Math.abs(clock.now() - state.lastAlertAt) < ALERT_COOLDOWN_MS) return;
     const distance = strikeDistance(strike);
     if (distance > state.radiusMiles) return;
-    state.lastAlertAt = Date.now();
+    state.lastAlertAt = clock.now();
     const notification = platform.notificationAdapter.show({ title: "Lightning inside your alert radius",
       body: `${strike.satellite ? "About " : ""}${formatMiles(distance)} away · ${strike.region} · ${strike.satellite === "meteosat" ? "seen" : "detected"} ${relativeAge(strike.latest ?? strike.time)}`,
       icon: "/icon.svg",
@@ -2004,15 +2078,33 @@
     toast("Nearby lightning detected", `${formatMiles(distance)} from your location.`);
   }
 
+  const ANGLE = String.raw`([-+]?\d+(?:\.\d+)?)\s*(?:°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*(?:(\d+(?:\.\d+)?)\s*["″]\s*)?)?)?`;
+  const COORDINATES = new RegExp(`^${ANGLE}([NSEW])?(?:\\s*[,;/]\\s*|\\s+|(?<=[NSEW°'′"″]))${ANGLE}([NSEW])?$`, "i");
+  const LETTERS_FIRST = new RegExp(`^([NSEW])\\s*${ANGLE}[\\s,;/]*([NSEW])\\s*${ANGLE}$`, "i");
+  /** Two coordinates as people, or this page, write them; null for anything else. They are read here and never looked up. */
+  function readCoordinates(text) {
+    const plain = text.trim().replace(/[−–]/g, "-"), before = LETTERS_FIRST.exec(plain);
+    const match = before ? [plain, ...before.slice(2, 5), before[1], ...before.slice(6, 9), before[5]] : COORDINATES.exec(plain);
+    // No place is called this: degrees written in a way that is not understood stay on this device as well.
+    if (!match) return /^[-+\d\s.,;:/°'′"″NSEW]+$/i.test(plain) && /\d\s*°/.test(plain) ? { lat: NaN, lon: NaN } : null;
+    const read = ([degrees, minutes = 0, seconds = 0, letter = ""]) => {
+      const size = Math.abs(Number(degrees)) + Number(minutes) / 60 + Number(seconds) / 3600;
+      return { value: degrees.startsWith("-") || /[SW]/i.test(letter) ? -size : size, axis: /[NS]/i.test(letter) ? "lat" : letter ? "lon" : "" };
+    };
+    const first = read(match.slice(1, 5)), second = read(match.slice(5, 9));
+    if (first.axis && first.axis === second.axis) return { lat: NaN, lon: NaN };
+    const swapped = first.axis === "lon" || second.axis === "lat";
+    return { lat: (swapped ? second : first).value, lon: (swapped ? first : second).value };
+  }
+
   let searchGeneration=0, searchSelection=-1;
   async function runSearch(query) {
     const generation=++searchGeneration;searchSelection=-1;
     const value = query.trim();
     if (!value) return;
-    const coordinateMatch = value.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
-    if (coordinateMatch) {
-      const lat = Number(coordinateMatch[1]);
-      const lon = Number(coordinateMatch[2]);
+    const coordinates = readCoordinates(value);
+    if (coordinates) {
+      const { lat, lon } = coordinates;
       if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
         state.map?.flyTo([lat, lon], 7, { ...UI.flyOptions(1) });
         els.placeSearch.value = formatCoordinates(lat, lon);
@@ -2021,7 +2113,7 @@
       }
     }
 
-    if (coordinateMatch) { $('#searchStatus').textContent='Coordinates are out of range. Use latitude −90 to 90, longitude −180 to 180.';toast('Check coordinates',$('#searchStatus').textContent);return; }
+    if (coordinates) { $('#searchStatus').textContent='Coordinates are out of range. Use latitude −90 to 90, longitude −180 to 180.';toast('Check coordinates',$('#searchStatus').textContent);return; }
     els.searchResults.hidden = false;els.placeSearch.setAttribute('aria-expanded','true');
     els.searchResults.innerHTML = '<div class="empty-state" style="padding:9px">Searching map index…</div>';
     try {
@@ -2081,7 +2173,7 @@
   }
 
   function relativeAge(time) {
-    const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
+    const seconds = Math.max(0, Math.round((clock.now() - time) / 1000));
     if (seconds < 5) return "just now";
     if (seconds < 60) return `${seconds}s ago`;
     const minutes = Math.floor(seconds / 60);
@@ -2157,9 +2249,12 @@
 
   function openDatabase() { return platform.strikeStorage.open(); }
 
-  async function loadHistory() {
+  // One after the other: a second reading must not see cells that the first is just joining into hours.
+  let reading = Promise.resolve();
+  function loadHistory() { return reading = reading.then(readHistory, readHistory); }
+  async function readHistory() {
     if (!state.db) return;
-    const saved = await platform.strikeStorage.load(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
+    const saved = await platform.strikeStorage.load(state.db, clock.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
     // Lightning that versions before 2.0 saved came from a network whose data may not be used this way.
     const retired = saved.filter((record) => !record.satellite && !String(record.id).startsWith("provider:") && record.provenance?.provider !== "lightning-history");
     const gone = new Set(retired);
@@ -2205,9 +2300,12 @@
 
   function pruneDatabase() {
     if (!state.db) return;
-    try { platform.strikeStorage.prune(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES); }
+    // To a clock that is a day out, everything saved looks expired. Until it has been checked only the number is limited.
+    const now = clock.now(), oldest = now - HISTORY_HOURS * 60 * 60 * 1000;
+    try { if (clock.known) platform.strikeStorage.prune(state.db, oldest, MAX_STORED_STRIKES); else platform.strikeStorage.cap(state.db, MAX_STORED_STRIKES); }
     catch { /* profile may be closing */ }
-    const expired = { "lightning-history": Date.now() - HISTORY_HOURS * 60 * 60 * 1000, [RETIRED_SOURCE]: Date.now() };
+    if (!clock.known) return;
+    const expired = { "lightning-history": oldest, [RETIRED_SOURCE]: now };
     for (const [provider, before] of Object.entries(expired)) state.revisionHistory?.retain({ before, keepLatest: false, provider, maxEvents: MAX_STORED_STRIKES }).catch(reportStorageError);
   }
 

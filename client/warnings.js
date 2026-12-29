@@ -32,8 +32,9 @@
       try {
         const snapshot = await this.snapshotStorage?.get("latest");
         if (snapshot) {
-          this.validate({ ...snapshot, observations: [] });
-          Object.assign(this.state, { records: snapshot.records, health: snapshot.health, configured: snapshot.configured, components: snapshot.components || [], cached: true });
+          const kept = { ...snapshot, observations: [] };
+          this.validate(kept);
+          Object.assign(this.state, { records: kept.records, health: kept.health, configured: kept.configured, components: kept.components || [], cached: true });
           this.changed();
         }
       } catch { this.storageFailure(); }
@@ -134,7 +135,7 @@
       if (state.configured === false) {
         collection.reset();
         const s=summaries.state;
-        status.textContent = `Showing public summaries. ${UI.healthMessage(s,summaries.now(),'warning summaries')} Full warning details need a free Met Office key; see the setup link.`;
+        status.textContent = `Showing public summaries. ${UI.healthMessage(s,summaries.now(),s.records?.length===1?'warning summary':'warning summaries')} Full warning details need a free Met Office key; see the setup link.`;
         refresh.disabled=s.loading||demo;
         $("warningHistory").disabled=true;
         $("warningStorageStatus").textContent='Public summaries are not saved on this device. They do not include warning areas or per-warning issue and expiry times. A summary disappearing does not mean the warning was cancelled.';

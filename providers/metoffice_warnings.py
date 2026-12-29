@@ -10,6 +10,8 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
+from providers.entries import left_out, read_each
+
 BASE = "https://data.hub.api.metoffice.gov.uk/nswws/v1.1/objects/"
 ID = "metoffice-warnings"
 AUTHORITY = "Met Office"
@@ -17,7 +19,7 @@ SOURCE_URL = "https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings"
 
 
 class WarningError(Exception):
-    def __init__(self, code, status=None, operation="current"):
+    def __init__(self, code="malformed", status=None, operation="current"):
         super().__init__(f"{ID}: {operation}: {code}")
         self.code, self.status, self.operation = code, status, operation
 
@@ -115,13 +117,31 @@ def normalize_warning(feature, fetched):
     return {"id": p["warningId"], "kind": "warning", "provider": ID, "sourceAuthority": AUTHORITY, "observedAt": observed, "updatedAt": updated, "validFrom": valid_from, "validTo": valid_to, "geometry": {"type": "MultiPolygon", "coordinates": g["coordinates"]}, "sourceSeverity": {"classification": p["warningLevel"], "impact": p["warningImpact"], "likelihood": p["warningLikelihood"]}, "displayPriority": "urgent" if p["warningLevel"] == "RED" else "high" if p["warningLevel"] == "AMBER" else "normal", "provenance": {"provider": ID, "sourceAuthority": AUTHORITY, "sourceUrl": SOURCE_URL, "upstreamId": p["warningId"], "fetchedAt": fetched, "observedAt": observed, "updatedAt": updated, "transformations": ["metoffice-nswws-v1.1-normalization"]}, "domainPayload": {"classification": p["warningLevel"], "status": p["warningStatus"], "version": p["warningVersion"], "weatherTypes": p["weatherType"], "headline": p["warningHeadline"], "description": p.get("warningFurtherDetails") or "", "instruction": p.get("whatShouldIDo") or "", "whatToExpect": p["whatToExpect"], "updateReason": p.get("warningUpdateDescription") or "", "affectedAreas": areas, "sourceFields": p}}
 
 
-def normalize_collection(payload, fetched):
+def read_collection(payload, fetched, issued=False):
+    """The list, and how many entries could not be read. With `issued`, one that is not in force counts as such too."""
     if not isinstance(payload, dict) or payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list) or len(payload["features"]) > 2000:
         fail()
-    records = [normalize_warning(f, fetched) for f in payload["features"]]
-    if len({r["id"] for r in records}) != len(records):
-        fail()
-    return records
+    records, seen = [], set()
+
+    def read(feature):
+        record = normalize_warning(feature, fetched)
+        if record["id"] in seen or (issued and record["domainPayload"]["status"] != "ISSUED"):
+            fail()
+        seen.add(record["id"])
+        records.append(record)
+    return records, read_each(payload["features"], read, WarningError)
+
+
+def normalize_collection(payload, fetched):
+    return read_collection(payload, fetched)[0]
+
+
+def read_notice(payload, fetched):
+    """A notice about a change. One that cannot be read must not hide the warnings themselves."""
+    try:
+        return read_collection(payload, fetched)
+    except WarningError:
+        return [], 1
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -172,14 +192,15 @@ class MetOfficeWarningsProvider:
                 for entry in feed["entries"]:
                     updates[entry["id"]] = self.updates.get(entry["id"])
                     if updates[entry["id"]] is None:
-                        updates[entry["id"]] = normalize_collection(self.request(entry["url"], "json"), self.clock())
-                records = self.cached["records"] if self.cached and self.cached["url"] == feed["issuedUrl"] else normalize_collection(self.request(feed["issuedUrl"], "json"), self.clock())
-                if any(r["domainPayload"]["status"] != "ISSUED" for r in records):
-                    fail("malformed", "issued")
-                self.cached = {"url": feed["issuedUrl"], "records": records}
+                        updates[entry["id"]] = read_notice(self.request(entry["url"], "json"), self.clock())
+                if not self.cached or self.cached["url"] != feed["issuedUrl"]:
+                    records, unreadable = read_collection(self.request(feed["issuedUrl"], "json"), self.clock(), True)
+                    self.cached = {"url": feed["issuedUrl"], "records": records, "unreadable": unreadable}
+                records = self.cached["records"]
+                unreadable = self.cached["unreadable"] + sum(count for _, count in updates.values())
                 self.updates = updates
                 self.health.update({"lastSuccessfulFetch": self.clock(), "sourceDataTimestamp": feed["updatedAt"], "lastError": None, "consecutiveFailures": 0, "available": True})
-                result = {"records": records, "observations": [r for records in updates.values() for r in records], "sourceDataTimestamp": feed["updatedAt"], "health": {**self.health, "freshness": "fresh"}}
+                result = {"records": records, "observations": [r for notices, _ in updates.values() for r in notices], "sourceDataTimestamp": feed["updatedAt"], **left_out(unreadable, self.clock()), "health": {**self.health, "freshness": "fresh"}}
                 self.emit({"provider": ID, "operation": "current", "duration": self.clock() - started, "success": True, "records": len(records), "sourceTimestamp": feed["updatedAt"], "freshness": "fresh"})
                 self.last_result = json.loads(json.dumps(result))
                 return json.loads(json.dumps(result))

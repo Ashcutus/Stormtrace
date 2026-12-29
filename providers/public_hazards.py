@@ -15,6 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, build_opener
 import xml.etree.ElementTree as ET
+from providers.entries import left_out, read_each
 from providers.metoffice_warnings import NoRedirect
 
 from providers.source_registry import SOURCES
@@ -94,7 +95,12 @@ def payload(title, badge, url, details=None, body='', instruction='', **extra):
 
 def area_list(text):
     # "Region (place, place); Region (place)" as published in Met Office area text.
-    return [dict(regionName=region.strip(), subRegions=[place.strip() for place in places.split(',') if place.strip()]) for region, places in re.findall(r'([^;()]+?)\s*\(([^()]*)\)', text or '')]
+    found = []
+    for part in (text or '').split(')')[:-1]:
+        before, _, places = part.rpartition('(')
+        region = re.split('[;(]', before)[-1].strip()
+        if region: found.append(dict(regionName=region, subRegions=[place.strip() for place in places.split(',') if place.strip()]))
+    return found
 
 def unique(records):
     require(len(records) <= 2000 and len({r['id'] for r in records}) == len(records))
@@ -281,8 +287,8 @@ def normalize_warning_summaries(raw, fetched):
     root=xml(raw)
     require(root.tag=='rss' and root.find('channel') is not None)
     channel=root.find('channel');require(channel.findtext('title')=='Met Office warnings for UK')
-    records=[]
-    for item in channel.findall('item'):
+    records,seen=[],set()
+    def read(item):
         title=string(item.findtext('title'),True);body=string(item.findtext('description'),True)
         match=re.fullmatch(r'(Yellow|Amber|Red) warning of (.+) affecting (.+)',title)
         require(match is not None)
@@ -290,7 +296,7 @@ def normalize_warning_summaries(raw, fetched):
         # Each official host publishes the warnings page under its own path.
         parsed=urlparse(link)
         require(parsed.path=={'www.metoffice.gov.uk':'/weather/warnings-and-advice/uk-warnings','weather.metoffice.gov.uk':'/warnings-and-advice/uk-warnings'}.get(parsed.netloc))
-        identity=string(item.findtext('guid'),True)
+        identity=string(item.findtext('guid'),True);require(identity not in seen)
         native=match[1].upper()
         # The summary sentence lists the region's places; keep them only when that wording is present.
         places=re.search(re.escape(match[3])+r': (.+?) valid from ',body)
@@ -299,38 +305,42 @@ def normalize_warning_summaries(raw, fetched):
         record=event('metoffice-warnings-rss',identity,p,fetched,severity=dict(classification=native))
         record['provenance']['transformations'].append('affected-areas-from-summary-text')
         record['displayPriority']={'RED':'urgent','AMBER':'high','YELLOW':'normal'}[native]
-        records.append(record)
-    return unique(records)
+        records.append(record);seen.add(identity)
+    unreadable=read_each(channel.findall('item'),read,HazardError)
+    return unique(records),unreadable
 
 def normalize_warning_areas(raw, fetched):
     from providers.map_overlays import normalize_overlay
     require(isinstance(raw,dict) and raw.get('type')=='FeatureCollection' and isinstance(raw.get('features'),list) and len(raw['features'])<=500)
     require(not raw.get('exceededTransferLimit') and not raw.get('properties',{}).get('exceededTransferLimit'))
-    records=[]
-    for feature in raw['features']:
+    records,seen=[],set()
+    def read(feature):
         p=feature.get('properties',{});require(isinstance(p,dict))
         native=string(p.get('warninglevel'),True);require(native in ('RED','AMBER','YELLOW'))
-        identity=string(p.get('GlobalID'),True)
+        identity=string(p.get('GlobalID'),True);require(identity not in seen)
         issued=number(p.get('issuedDate'));start=number(p.get('validfromdate'));end=number(p.get('validtodate'))
         require(all(t is not None and 0<t<8640000000000 for t in (issued,start,end)) and start<=end)
         try:geometry=normalize_overlay(feature,'metoffice-warnings-esri',URLS['metoffice-warnings-esri'][0],fetched)[0]['geometry']
         except Exception:raise HazardError('malformed','metoffice-warnings-esri') from None
-        headline=string(p.get('warningheadline'),True);weather=string(p.get('weathertype'),True)
-        value=payload(weather,native,SOURCES['metoffice-warnings-esri']['homepage'],[string(p.get('affectedAreas'),True)],body=string(p.get('warningFurtherDetails') or ''),mode='bulletin',status='LISTED',affectedAreas=area_list(p.get('affectedAreas')),headline=headline,whatToExpect=string(p.get('whatToExpect'),True),version=string(p.get('warningVersion'),True),sourceFields=p)
+        # The service may leave its texts empty. The level, the weather, the area on the map and the times make the warning.
+        weather=string(p.get('weathertype'),True);headline=string(p.get('warningheadline') or '') or weather;areas=string(p.get('affectedAreas') or '')
+        value=payload(weather,native,SOURCES['metoffice-warnings-esri']['homepage'],[areas] if areas else [],body=string(p.get('warningFurtherDetails') or ''),mode='bulletin',status='LISTED',affectedAreas=area_list(areas),headline=headline,whatToExpect=string(p.get('whatToExpect') or ''),version=string(p.get('warningVersion') or ''),sourceFields=p)
         record=event('metoffice-warnings-esri',identity,value,fetched,issued,None,start,end,geometry,severity=dict(classification=native,impact=p.get('warningImpact'),likelihood=p.get('warningLikelihood')))
         record['displayPriority']={'RED':'urgent','AMBER':'high','YELLOW':'normal'}[native]
         record['provenance']['sourceUrl']=URLS['metoffice-warnings-esri'][0]
         record['provenance']['transformations']=['metoffice-esri-geojson-normalization-v1','epsg4326-requested','affected-areas-from-area-text']
-        records.append(record)
-    return unique(records)
+        records.append(record);seen.add(identity)
+    unreadable=read_each(raw['features'],read,HazardError)
+    return unique(records),unreadable
 
 NORMALIZERS={'nhc':normalize_cyclones,'usgs-volcano':normalize_volcanoes,'gvp':normalize_gvp,'noaa-tsunami':normalize_tsunamis,'swpc':normalize_space,'metoffice-warnings-rss':normalize_warning_summaries,'metoffice-warnings-esri':normalize_warning_areas}
 
 def normalize(provider, raw, fetched):
     try:
         records=NORMALIZERS[provider](raw,fetched)
+        records,unreadable=records if isinstance(records,tuple) else (records,0)
         timestamps=[r['updatedAt'] for r in records if r['updatedAt'] is not None]
-        return dict(records=records,observations=[r for r in records if r['domainPayload']['mode'] not in ('measurement','forecast')],sourceDataTimestamp=next((r['updatedAt'] for r in records if r['id']=='scales:0'),None) if provider=='swpc' else max(timestamps) if timestamps else None)
+        return dict(records=records,observations=[r for r in records if r['domainPayload']['mode'] not in ('measurement','forecast')],sourceDataTimestamp=next((r['updatedAt'] for r in records if r['id']=='scales:0'),None) if provider=='swpc' else max(timestamps) if timestamps else None,**left_out(unreadable,fetched))
     except HazardError as error:
         error.provider=provider;raise
     except (KeyError,TypeError,ValueError,AttributeError,OverflowError): raise HazardError('malformed',provider) from None

@@ -5,11 +5,13 @@
   // small and short while they are recent, larger once they are only history.
   const RECENT = { degrees: 0.2, slot: 5 * 60000 };
   const OLDER = { degrees: 0.5, slot: 60 * 60000 };
+  // `silentAfter`: new files come every 20 seconds, new pictures every five minutes and some minutes late. Without any for
+  // this long the satellite has stopped, and that is no quiet sky.
   // `reach` is the distance from the point below the satellite, in degrees of arc, that it still sees well.
   const SATELLITES = Object.freeze([
-    Object.freeze({ id: "goes18", provider: "goes-glm", name: "GOES-18", longitude: -137, reach: 54, delay: 60000 }),
-    Object.freeze({ id: "goes19", provider: "goes-glm", name: "GOES-19", longitude: -75.2, reach: 54, delay: 60000 }),
-    Object.freeze({ id: "meteosat", provider: "meteosat-li", name: "Meteosat", longitude: 0, reach: 66, delay: 10 * 60000 }),
+    Object.freeze({ id: "goes18", provider: "goes-glm", name: "GOES-18", longitude: -137, reach: 54, delay: 60000, silentAfter: 5 * 60000 }),
+    Object.freeze({ id: "goes19", provider: "goes-glm", name: "GOES-19", longitude: -75.2, reach: 54, delay: 60000, silentAfter: 5 * 60000 }),
+    Object.freeze({ id: "meteosat", provider: "meteosat-li", name: "Meteosat", longitude: 0, reach: 66, delay: 10 * 60000, silentAfter: 25 * 60000 }),
   ]);
   const radians = (degrees) => degrees * Math.PI / 180;
   /** The satellite that watches a place, or null where none does. Each place has one, so nothing is counted twice. */
@@ -21,6 +23,11 @@
       if (arc <= satellite.reach && arc < nearest) { best = satellite; nearest = arc; }
     }
     return best;
+  }
+  /** Whether the newest data, of `until`, is so old that the satellite must have stopped sending. */
+  function satelliteSilent(id, until, now) {
+    const satellite = SATELLITES.find((item) => item.id === id);
+    return Boolean(satellite) && !(Number.isFinite(until) && now - until <= satellite.silentAfter);
   }
   /** Which satellites a map view needs. */
   function satellitesInView({ south, north, west, east }, steps = 12) {
@@ -49,5 +56,5 @@
   const mergeOlderCells = (cells) => gather(cells, "hour", OLDER);
   const isRecentCell = (record) => typeof record?.id === "string" && record.id.startsWith("cell:");
   const cellSettled = (record, now) => now >= (Math.floor(record.time / RECENT.slot) + 1) * RECENT.slot + 60000;
-  Object.assign(C, { LIGHTNING_SATELLITES: SATELLITES, LIGHTNING_SLOT_MS: RECENT.slot, LIGHTNING_CELL_DEGREES: RECENT.degrees, lightningSatellite, satellitesInView, groupFlashes, mergeOlderCells, isRecentCell, cellSettled });
+  Object.assign(C, { LIGHTNING_SATELLITES: SATELLITES, LIGHTNING_SLOT_MS: RECENT.slot, LIGHTNING_CELL_DEGREES: RECENT.degrees, lightningSatellite, satelliteSilent, satellitesInView, groupFlashes, mergeOlderCells, isRecentCell, cellSettled });
 })();

@@ -201,7 +201,7 @@
       const [west, south, east, north] = records[0].bounds;
       map.fitBounds([[south, west], [north, east]], { maxZoom: 7 });
     });
-    $('radarOff')?.addEventListener('click', () => { if (enabled) button.click(); });
+    $('radarOff')?.addEventListener('click', () => { if (enabled) button.click(); button.focus?.(); });
     $('radarLatest').addEventListener('click', () => { stopPlayback(); followLatest = true; slider.value = records.length - 1; show(records.at(-1)); refresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     // Radar chosen while the page was still starting: the box is ticked, so begin now.

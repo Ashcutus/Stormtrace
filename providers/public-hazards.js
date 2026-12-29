@@ -1,15 +1,13 @@
 import C from '../core/index.js';
 export const PUBLIC_HAZARD_IDS = ['nhc', 'usgs-volcano', 'gvp', 'noaa-tsunami', 'swpc', 'metoffice-warnings-rss', 'metoffice-warnings-esri'];
 const clone = (v) => JSON.parse(JSON.stringify(v));
-export function validateHazards(id, result) {
+export function validateHazards(id, result, fetchedAt = Date.now()) {
   if (!PUBLIC_HAZARD_IDS.includes(id) || !Array.isArray(result?.records) || !Array.isArray(result?.observations) || result.records.length > 2000 || result.observations.length > 2000) throw new C.ProviderError('malformed', id, 'local_response');
-  if (new Set(result.records.map((r) => r?.id)).size !== result.records.length) throw new C.ProviderError('malformed', id, 'local_response');
-  for (const r of [...result.records, ...result.observations]) {
+  return C.keepReadable(result, (r) => {
     C.event(r);
     const p = r.domainPayload;
     if (r.provider !== id || r.kind !== C.getSource(id).categories[0] || !['title','badge','body','instruction','url','mode'].every((k) => typeof p[k] === 'string') || !Array.isArray(p.details) || !p.details.every((v) => typeof v === 'string')) throw new C.ProviderError('malformed', id, 'local_response');
-  }
-  return result;
+  }, id, fetchedAt);
 }
 export class PublicHazardProvider {
   constructor({ id, worker, now = Date.now } = {}) {
@@ -25,7 +23,7 @@ export class PublicHazardProvider {
     this.inflight = this.runner.run('current', async () => {
       const raw = await this.worker(this.lastResult);
       let result; try { result = JSON.parse(raw.toString()); } catch { throw new C.ProviderError('parse', this.id, 'current'); }
-      return validateHazards(this.id, result);
+      return validateHazards(this.id, result, this.now());
     }).then((result) => { this.lastResult = clone(result); this.lastError = null; if(result.components){this.health.available=result.components.some(c=>c.lastSuccessfulFetch!=null);this.health.lastSuccessfulFetch=Math.max(...result.components.map(c=>c.lastSuccessfulFetch||0))||null;result.health={...this.health,freshness:C.freshness(this.health,this.now())};}return result; }).catch((error) => {
       this.lastError = C.providerError(error, this.id, 'current');
       this.retryAt = this.now() + Math.max(60000, Math.min(86400000, (this.lastError.retryAfter || 0) * 1000), Math.min(3600000, 60000 * 2 ** Math.min(this.health.consecutiveFailures - 1, 6)));

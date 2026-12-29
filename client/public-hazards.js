@@ -16,11 +16,10 @@
   }
   function validBatch(id, result) {
     if (result?.configured !== true || !result.health || !Array.isArray(result.records) || !Array.isArray(result.observations) || result.records.length > 2000) throw new C.ProviderError('malformed', id, 'local_response');
-    for (const r of [...result.records, ...result.observations]) {
+    return C.keepReadable(result, (r) => {
       C.event(r); const p = r.domainPayload;
       if (r.provider !== id || r.kind !== C.getSource(id).categories[0] || !['title','badge','url','body','instruction','mode'].every((k) => typeof p[k] === 'string') || !safeLink(p.url) || !Array.isArray(p.details) || !p.details.every((v) => typeof v === 'string') || p.links && (!Array.isArray(p.links) || !p.links.every((l) => typeof l.label === 'string' && safeLink(l.url)))) throw new C.ProviderError('malformed', id, 'local_response');
-    }
-    return result;
+    }, id);
   }
   function bulletinState(event, now) {
     const p = event.domainPayload;
@@ -122,7 +121,7 @@
         $(`${key}Status`).textContent = demo ? 'Live retrieval is disabled in demo mode.' : UI.healthMessage(s,ctrl.now(),counts[key]);
         if(s.storageError)$(`${key}Status`).textContent+=' Saved history is unavailable.';
         const components=s.components||[];
-        const componentNode=$(`${key}Components`);if(componentNode){componentNode.textContent=components.filter(c=>c.error).map(c=>`${c.id}: ${c.cached?'cached after retrieval failure':'unavailable'}${c.retryAt>ctrl.now()?` · retry after ${UI.date(c.retryAt)}`:''}`).join(' · ');componentNode.hidden=!componentNode.textContent;}
+        const componentNode=$(`${key}Components`);if(componentNode){componentNode.textContent=components.filter(c=>c.error&&!c.unreadable).map(c=>`${c.id}: ${c.cached?'cached after retrieval failure':'unavailable'}${c.retryAt>ctrl.now()?` · retry after ${UI.date(c.retryAt)}`:''}`).join(' · ');componentNode.hidden=!componentNode.textContent;}
         $(`${key}StorageStatus`).textContent = s.storageError ? 'Saved history is unavailable on this device; live information remains viewable.' : `This device keeps versions seen while this view was open, for ${ctrl.retentionDays} days (up to 5,000 per source). Measurements and forecasts are not saved. A missing event does not mean it was cancelled.`;
         UI.sourceStatus(`${key}Button`,s);
         let records=s.records.filter(r=>UI.matches(r,collection.filter()));

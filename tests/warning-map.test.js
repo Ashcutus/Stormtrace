@@ -49,7 +49,7 @@ test('warning list entries carry official colours, highlight their map area and 
     geoJSON(geometry, { style }) {
       const label = new Element(); label.rect = { left: 0, right: 120, top: 0, bottom: 24 };
       const area = { geometry, popupOpen: false, getBounds: () => geometry.coordinates[0], openPopup() { this.popupOpen = true; }, style: { ...style }, options: { style }, label, front: 0, events: {}, setStyle(next) { Object.assign(this.style, next); }, bringToFront() { this.front++; }, getTooltip: () => ({ getElement: () => label }),
-        bindTooltip() { return this; }, bindPopup(node, options) { this.popupNode = node; this.popup = { options: { ...options }, fits: 0, fit() { this.fits++; } }; return this; },
+        bindTooltip(content) { this.tooltip = content; return this; }, bindPopup(node, options) { this.popupNode = node; this.popup = { options: { ...options }, fits: 0, fit() { this.fits++; } }; return this; },
         getPopup() { return this.popup; }, on(name, fn) { this.events[name] = fn; return this; } };
       areas.push(area); return area;
     },
@@ -65,6 +65,8 @@ test('warning list entries carry official colours, highlight their map area and 
   assert.equal(badge.textContent, 'RED · WIND');
   assert.deepEqual([badge.style.background, badge.style.color], ['#CC0033', '#fff']);
   assert.equal(buttons[1].children[1].textContent, 'Kent');
+  // Leaflet takes a string as page code, so a label is an element that holds the text.
+  assert.deepEqual(areas.map((area) => [area.tooltip.tag, area.tooltip.textContent]), [['span', 'YELLOW · WIND'], ['span', 'RED · WIND']]);
 
   const [yellow, red] = areas;
   // One scroll area: collapsible sections instead of a scroll box, with the remembered size.
@@ -164,6 +166,12 @@ test('warnings match the map area with the closest places, ignoring other levels
   // A summary whose place names differ from the area's still matches on its region and shared places.
   const highland = area('highland', 'YELLOW', 'WIND', [{ regionName: 'Highlands & Eilean Siar', subRegions: ['Eilean Siar', 'Highland'] }]);
   assert.equal(matchArea({ level: 'YELLOW', types: ['wind'], areas: [{ regionName: 'Highlands & Eilean Siar', subRegions: ['Na h-Eileanan Siar', 'Highland'] }] }, [highland]), highland);
+  // The two services name some regions differently (real names, 29 December 2026); a shared place still identifies the area.
+  const scotland = area('scotland', 'YELLOW', 'SNOW, ICE', [{ regionName: 'Grampian', subRegions: ['Aberdeenshire', 'Moray'] }, { regionName: 'SW Scotland, Lothian Borders', subRegions: ['West Lothian'] }]);
+  const borders = (places) => ({ level: 'YELLOW', types: ['snow, ice'], areas: [{ regionName: 'Dumfries, Galloway, Lothian & Borders', subRegions: places }] });
+  assert.equal(matchArea(borders(['West Lothian']), [scotland]), scotland);
+  assert.equal(matchArea(borders(['Edinburgh']), [scotland]), null, 'a renamed region without a shared place is not matched');
+  assert.equal(matchArea(borders([]), [scotland]), null, 'an unknown region without places is not matched');
   // Identical places fall back to the closest start time.
   const later = area('later', 'YELLOW', 'WIND', exact.domainPayload.affectedAreas, now + 86400000);
   assert.equal(matchArea(query('YELLOW', ['Gloucestershire', 'South Gloucestershire', 'Swindon', 'Wiltshire'], ['wind'], now + 86000000), [exact, later]), later);

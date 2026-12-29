@@ -43,15 +43,20 @@
       }));
   }
 
+  /** An earthquake gets another ID when another network takes it over. USGS lists all of them. */
+  function quakeKeys(record) {
+    const ids = record.domainPayload.sourceFields?.ids;
+    return [...new Set([record.id, ...(typeof ids === 'string' ? ids.split(',').filter((id) => /^[\w-]{1,60}$/.test(id)).slice(0, 20) : [])])].map((id) => `earthquake:${id}`);
+  }
   // Earthquakes from the past day at or above the magnitude, within the radius.
   function quakeMatches(records, point, settings, now) {
     return records.flatMap((r) => {
       const p = r.domainPayload, km = C.distanceKm([point.lon, point.lat], r.geometry?.coordinates);
       if (p.magnitude == null || p.magnitude < settings.quakeMagnitude || r.observedAt < now - 86400000 || km == null || km > settings.quakeRadiusMiles * KM_PER_MILE) return [];
       const miles = Math.round(km / KM_PER_MILE);
-      return [{ kind: 'earthquake', id: r.id, rank: 3, key: `earthquake:${r.id}`,
+      return [{ kind: 'earthquake', id: r.id, rank: 3, key: `earthquake:${r.id}`, keys: quakeKeys(r),
         title: `M ${p.magnitude} earthquake ${miles} miles away`,
-        body: `USGS: ${p.place || 'location description unavailable'}. Preliminary details can change; check USGS for updates.` }];
+        body: `USGS: ${p.place || 'location description unavailable'}, ${globalThis.StormtraceUI.date(r.observedAt)}. Preliminary details can change; check USGS for updates.` }];
     });
   }
 
@@ -65,6 +70,8 @@
     const json = async (url) => { const response = await fetcher(url, { cache: 'no-store' }); if (!response.ok) throw new Error('unavailable'); return response.json(); };
     function notified() { try { const v = JSON.parse(storage?.getItem(NOTIFIED_KEY) || '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; } }
     function remember(keys) { try { storage?.setItem(NOTIFIED_KEY, JSON.stringify(keys.slice(-MAX_NOTIFIED))); } catch { /* alerts still work for this session */ } }
+    const severe = (records) => records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).sort((a, b) => a.domainPayload.level - b.domainPayload.level);
+    const missingAreas = (records) => [...new Set(severe(records).map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
     /** Matches what is held and passes on anything new. Called for each source as it answers: none waits for another. */
     function publish() {
       const settings = readSettings(getSettings?.()), point = getLocation?.();
@@ -74,27 +81,29 @@
         if (demo || !point || !settings[setting]) { delete held[kind]; delete state.status[kind]; continue; }
         const matches = held[kind] ? match[kind](held[kind]) : [];
         if (state.status[kind]) state.status[kind].count = matches.length;
+        // From the first moment: a warning whose area is not known yet may well be about this place.
+        if (kind === 'flood' && state.status.flood) state.status.flood.unchecked = missingAreas(held.flood || []).length;
         found.push(...matches);
       }
       state.matches = found.sort((a, b) => a.rank - b.rank);
       // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
-      const seen = notified(), delivered = state.matches.filter((m) => !seen.includes(m.key)).filter((m) => notify?.(m) === true);
-      if (delivered.length) remember([...seen, ...delivered.map((m) => m.key)]);
+      const seen = notified(), keys = (m) => m.keys || [m.key], known = (m) => keys(m).some((key) => seen.includes(key));
+      const before = seen.length;
+      // One earthquake can be in the list twice, so what has just been announced counts for the rest of the list.
+      for (const m of state.matches) if (known(m) || notify?.(m) === true) seen.push(...keys(m).filter((key) => !seen.includes(key)));
+      if (seen.length > before) remember(seen);
       onChange(state);
     }
     /** Area outlines rarely change, so they are kept. Severe warnings come first, and one that fails goes to the back. */
     async function floodAreas(records, current) {
-      const active = records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).sort((a, b) => a.domainPayload.level - b.domainPayload.level);
-      const missing = () => [...new Set(active.map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
-      const wanted = missing().sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
-      state.status.flood.unchecked = missing().length;
+      const wanted = missingAreas(records).sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
       // Small batches bound upstream requests. In a widespread flood the rest follow a minute later.
       for (let i = 0; i < wanted.length && current(); i += 3) {
         await Promise.all(wanted.slice(i, i + 3).map(async (id) => {
-          try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); areas.set(id, (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean)); areaTries.delete(id); }
+          try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); const outline = (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean); if (!outline.length) throw new Error('no outline'); areas.set(id, outline); areaTries.delete(id); }
           catch { areaTries.set(id, (areaTries.get(id) || 0) + 1); }
         }));
-        if (current() && state.status.flood) { state.status.flood.unchecked = missing().length; publish(); }
+        if (current() && state.status.flood) publish();
       }
     }
     async function check() {
@@ -105,9 +114,10 @@
       const source = async (kind, load, then) => {
         if (!settings[KINDS[kind]]) return;
         try {
-          const records = await load();
+          const { records, components } = await load();
           if (!current()) return;
-          held[kind] = records; state.status[kind] = { checkedAt: now(), count: 0, error: false };
+          // Entries that could not be read might be about this place, so they are said instead of passed over.
+          held[kind] = records; state.status[kind] = { checkedAt: now(), count: 0, error: false, unreadable: (components || []).reduce((sum, part) => sum + (part.unreadable || 0), 0) };
         } catch {
           if (!current()) return;
           state.status[kind] = { ...(state.status[kind] || {}), error: true, failedAt: now() };
@@ -116,9 +126,9 @@
         if (!state.status[kind]?.error) await then?.(held[kind]);
       };
       await Promise.all([
-        source('warning', async () => globalThis.StormtraceWarningMap.valid(await json('/api/hazards?source=metoffice-warnings-esri')).records),
-        source('flood', async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')).records, (records) => records && floodAreas(records, current)),
-        source('earthquake', async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes')).records),
+        source('warning', async () => globalThis.StormtraceWarningMap.valid(await json('/api/hazards?source=metoffice-warnings-esri'))),
+        source('flood', async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')), (records) => records && floodAreas(records, current)),
+        source('earthquake', async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes'))),
       ]);
       if (!current()) return state;
       clearTimeout(soon); soon = state.status.flood?.unchecked && timer ? setTimeout(check, 60 * 1000) : null;

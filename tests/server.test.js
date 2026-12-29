@@ -43,6 +43,30 @@ test("server rejects malformed and non-file paths without terminating", async (c
   assert.doesNotMatch(home.headers["content-security-policy"], /unpkg/);
 });
 
+test("the optional lightning key is never sent along with a redirect", async () => {
+  let asked; const provider = new globalThis.StormtraceCore.LightningHistoryProvider({ apiKey: "secret", fetch: async (_url, options) => { asked = options; return { ok: true, json: async () => ({ flashes: [] }) }; } });
+  await provider.history(); assert.equal(asked.redirect, "error");
+  const output = execFileSync("python3", ["-c", `
+import http.server, threading
+from urllib.request import Request
+from providers.lightning_history import LightningHistoryProvider, ProviderError
+from providers import lightning_history as H
+seen = []
+class Other(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        seen.append((self.path, self.headers.get("X-API-Key")))
+        if self.path == "/away": self.send_response(200); self.end_headers(); self.wfile.write(b'{"flashes":[]}'); return
+        self.send_response(302); self.send_header("Location", "http://localhost:%d/away" % self.server.server_port); self.end_headers()
+    def log_message(self, *a): pass
+http = http.server.HTTPServer(("127.0.0.1", 0), Other); threading.Thread(target=http.serve_forever, daemon=True).start()
+H.Request = lambda url, headers: Request("http://127.0.0.1:%d/first" % http.server_port, headers=headers)
+try: LightningHistoryProvider("secret", log=lambda e: None).history(); raise AssertionError("followed")
+except ProviderError as error: assert error.code == "upstream", error.code
+assert seen == [("/first", "secret")], seen
+print("ok")`], { encoding: "utf8" });
+  assert.equal(output.trim(), "ok");
+});
+
 test("Node and Python fallback servers normalize history identically", () => {
   const input = [
     { flash_id: "valid", flash_timestamp_utc: "2026-10-01T12:30:00", lat: "51.5", lon: "-0.12" },
@@ -107,6 +131,8 @@ status,body=get('/api/warnings'); assert status==502 and body['providerError']['
 assert 'test-secret' not in json.dumps(body)
 for path in ['/.env','/%2eenv','/.git/config']:
     assert get(path)[0]==404
+for path in ['/docs/','/core/','/tests/','/%00','/docs/%00']: assert get(path)[0]==404, path
+for path in ['/.env','/%2eenv','/.git/config']:
     try: urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:'+str(http.server_port)+path,method='HEAD')); raise AssertionError('HEAD exposed hidden file')
     except urllib.error.HTTPError as e: assert e.code==404
 http.shutdown(); http.server_close(); print('ok')
@@ -130,6 +156,12 @@ test("both servers answer only to this computer's own names, and allow the same 
   const node = [];
   for (const host of hosts) node.push((await request(port, "/api/health", { host })).status);
   assert.deepEqual(node, [200, 200, 200, 403, 403]);
+  // An address with a host of its own must not stand in for the Host header, and is no address of this server.
+  for (const path of ["//127.0.0.1/api/health", "/\\127.0.0.1/api/health", "//localhost/api/watch", "http://127.0.0.1/api/health"]) {
+    assert.equal((await request(port, path, { host: "evil.example" })).status, 403, `${path} from a strange name`);
+    assert.equal((await request(port, path, { host: hosts[0] })).status, 400, `${path} from this computer`);
+  }
+  for (const host of ["evil.example@127.0.0.1", "127.0.0.1/evil.example", "evil.example#127.0.0.1"]) assert.equal((await request(port, "/api/health", { host })).status, 403, host);
   const home = await request(port, "/"), policy = home.headers["content-security-policy"];
   assert.match(policy, /https:\/\/noaa-goes19\.s3\.amazonaws\.com/); assert.match(policy, /https:\/\/view\.eumetsat\.int/); assert.doesNotMatch(policy, /wss:/);
 

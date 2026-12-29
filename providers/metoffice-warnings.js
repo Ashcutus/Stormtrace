@@ -57,11 +57,21 @@ export function normalizeWarning(feature, fetchedAt) {
   });
 }
 
-export function normalizeWarningCollection(payload, fetchedAt) {
+/** The list, and how many entries could not be read. With `issued`, one that is not in force counts as such too. */
+export function readWarningCollection(payload, fetchedAt, issued = false) {
   if (payload?.type !== 'FeatureCollection' || !Array.isArray(payload.features) || payload.features.length > 2000) fail();
-  const records = payload.features.map((f) => normalizeWarning(f, fetchedAt));
-  if (new Set(records.map((r) => r.id)).size !== records.length) fail();
-  return records;
+  const seen = new Set();
+  return C.readEach(payload.features, (feature) => {
+    const record = normalizeWarning(feature, fetchedAt);
+    if (seen.has(record.id) || (issued && record.domainPayload.status !== 'ISSUED')) fail();
+    seen.add(record.id);
+    return record;
+  }, PROVIDER);
+}
+export const normalizeWarningCollection = (payload, fetchedAt) => readWarningCollection(payload, fetchedAt).records;
+/** A notice about a change. One that cannot be read must not hide the warnings themselves. */
+function readNotice(payload, fetchedAt) {
+  try { return readWarningCollection(payload, fetchedAt); } catch { return { records: [], unreadable: 1 }; }
 }
 
 export class MetOfficeWarningsProvider {
@@ -105,12 +115,12 @@ export class MetOfficeWarningsProvider {
       const feed = await this.request(`${WARNINGS_BASE}feed`, 'xml');
       const updates = new Map();
       for (const entry of feed.entries) {
-        updates.set(entry.id, this.updates.get(entry.id) || normalizeWarningCollection(await this.request(entry.url, 'json'), this.now()));
+        updates.set(entry.id, this.updates.get(entry.id) || readNotice(await this.request(entry.url, 'json'), this.now()));
       }
-      const records = this.cached?.url === feed.issuedUrl ? this.cached.records : normalizeWarningCollection(await this.request(feed.issuedUrl, 'json'), this.now());
-      if (records.some((r) => r.domainPayload.status !== 'ISSUED')) fail('malformed', 'issued');
-      this.cached = { url: feed.issuedUrl, records }; this.updates = updates;
-      return { records: clone(records), observations: clone([...updates.values()].flat()), sourceDataTimestamp: feed.updatedAt };
+      const issued = this.cached?.url === feed.issuedUrl ? this.cached : { url: feed.issuedUrl, ...readWarningCollection(await this.request(feed.issuedUrl, 'json'), this.now(), true) };
+      this.cached = issued; this.updates = updates;
+      const notices = [...updates.values()], unreadable = notices.reduce((sum, notice) => sum + notice.unreadable, issued.unreadable);
+      return { records: clone(issued.records), observations: clone(notices.flatMap((notice) => notice.records)), sourceDataTimestamp: feed.updatedAt, ...C.leftOut(unreadable, this.now()) };
     }).then((result) => { this.lastResult = clone(result); return result; }).finally(() => { this.inflight = null; });
     return this.inflight;
   }

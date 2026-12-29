@@ -43,6 +43,7 @@ test('earthquake alerts respect magnitude, radius, unknown magnitude and the pas
   const matches = A.quakeMatches([quake('near', 5.4, -3, 51), quake('small', 4.2, -3, 51), quake('far', 7, 140, 35), quake('unknown', null, -3, 51), quake('old', 6, -3, 51, now - 2 * 86400000)], home, settings, now);
   assert.deepEqual(matches.map((m) => m.id), ['near']);
   assert.match(matches[0].title, /^M 5.4 earthquake \d+ miles away$/);
+  assert.match(matches[0].body, /^USGS: Test place, 21 Oct 2026, 20:00 UK local\. Preliminary details can change/, 'it can be hours old, so the alert says when it was');
   assert.deepEqual(A.readSettings({ quakeMagnitude: 9, quakeRadiusMiles: -1, warnings: 'yes' }), { warnings: false, floods: false, quakes: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
 });
 
@@ -67,6 +68,22 @@ test('checks notify each source revision once across restarts, keep matches thro
   const before = calls;
   await make({ demo: true }).check(); await make({ getLocation: () => null }).check(); await make({ getSettings: () => ({}) }).check();
   assert.equal(calls, before, 'demo, missing location and disabled alerts make no requests');
+});
+
+test('an earthquake that gets another ID at USGS is announced once', async () => {
+  const time = now - 3600000, delivered = [], stored = {};
+  const quake = (id, ids) => ({ id, provider: 'usgs', kind: 'earthquake', sourceAuthority: 'USGS', observedAt: time, updatedAt: time, geometry: { type: 'Point', coordinates: [-3, 51, 10] }, sourceSeverity: null, displayPriority: 'normal',
+    provenance: { provider: 'usgs', sourceAuthority: 'USGS', upstreamId: id, fetchedAt: now, observedAt: time, updatedAt: time, transformations: [] },
+    domainPayload: { magnitude: 5.4, magnitudeType: 'mb', depthKm: 10, status: 'reviewed', place: 'Test place', url: `https://earthquake.usgs.gov/earthquakes/eventpage/${id}`, network: 'us', sourceCode: '1', sourceFields: { ids } } });
+  let records = [];
+  const alerts = () => A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ quakes: true }), notify: (match) => { delivered.push(match.id); return true; }, storage: { getItem: (k) => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; } },
+    fetch: async () => ({ ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(60000), available: true, lastSuccessfulFetch: now } }) }) });
+  const step = async (...next) => { records = next; await alerts().check(); return [...delivered]; };
+  assert.deepEqual(await step(quake('ak1', ',ak1,')), ['ak1']);
+  assert.deepEqual(await step(quake('us1', ',ak1,us1,')), ['ak1'], 'another network took over');
+  assert.deepEqual(await step(quake('at1', ',us1,at1,')), ['ak1'], 'and another, without the first ID');
+  assert.deepEqual(await step(quake('at1', ',at1,'), quake('nc9', ',nc9,')), ['ak1', 'nc9'], 'a different one is news');
+  for (const odd of [null, 5, ',,', '<b>']) assert.deepEqual(await step(quake('nc9', odd)), ['ak1', 'nc9']);
 });
 
 test('bar alerts are bounded, expire on their own and reject unknown kinds', () => {
@@ -183,4 +200,23 @@ test('a widespread flood is checked to the end, severe warnings first, and says 
     await timers.find((timer) => timer.repeats).run(); assert.equal(asked.length, 160, 'outlines are kept');
     alerts.stop();
   } finally { globalThis.StormtraceFloods.validBatch = saved; globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; delete globalThis.document; }
+});
+
+test('an earthquake that is in the list under two IDs is told once', async () => {
+  const time = now - 60000, source = C.getSource('usgs'), stored = new Map(), told = [];
+  const quake = (id) => C.event({ id, kind: 'earthquake', provider: 'usgs', sourceAuthority: source.authority, observedAt: time, updatedAt: time, geometry: { type: 'Point', coordinates: [-1, 51] }, provenance: C.provenance(source, { fetchedAt: now, observedAt: time, updatedAt: time }),
+    domainPayload: { magnitude: 5.3, depthKm: null, status: 'reviewed', network: 'us', url: `https://earthquake.usgs.gov/earthquakes/eventpage/${id}`, sourceFields: { ids: ',us1,nc1,' } } });
+  const alerts = globalThis.StormtraceHazardAlerts.create({ now: () => now, getLocation: () => ({ lat: 51, lon: -1 }), getSettings: () => ({ quakes: true }), storage: { getItem: (key) => stored.get(key), setItem: (key, value) => stored.set(key, value) }, notify: (match) => { told.push(match.id); return true; },
+    fetch: async () => ({ ok: true, json: async () => ({ configured: true, records: [quake('us1'), quake('nc1')], observations: [], health: { ...C.health(60000), available: true, lastSuccessfulFetch: now } }) }) });
+  await alerts.check(); assert.equal(alerts.state.status.earthquake.error, false); assert.equal(told.length, 1); await alerts.check(); assert.equal(told.length, 1);
+});
+
+test('a flood warning whose area is still being looked up is never passed over, not even for a moment', async () => {
+  const valid = globalThis.StormtraceFloods.validBatch, seen = []; globalThis.StormtraceFloods.validBatch = (value) => value;
+  try {
+    const record = { id: 'f1', domainPayload: { status: 'ACTIVE', level: 1, classification: 'Severe flood warning', headline: 'River', areaId: 'area1', sourceTimes: {} } };
+    const alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, onChange: (state) => { if (state.status.flood) seen.push([state.status.flood.count, state.status.flood.unchecked]); },
+      fetch: async (url) => ({ ok: true, json: async () => url === '/api/floods' ? { records: [record] } : { features: [{ geometry: square(-5, 50, -3, 51) }] } }) });
+    await alerts.check(); assert.deepEqual(seen[0], [0, 1]); assert.deepEqual(seen.at(-1), [1, 0]);
+  } finally { globalThis.StormtraceFloods.validBatch = valid; }
 });

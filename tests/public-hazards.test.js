@@ -183,8 +183,35 @@ test('official Esri warning areas retain native severity, geometry, source issue
  assert.equal(r.validFrom,raw.features[0].properties.validfromdate);assert.match(r.provenance.sourceUrl,/services.arcgis.com/);
  assert.deepEqual(r.domainPayload.affectedAreas,[{regionName:'Highlands & Eilean Siar',subRegions:['Eilean Siar','Highland']}]);assert.ok(r.provenance.transformations.includes('affected-areas-from-area-text'));
  H.validBatch('metoffice-warnings-esri',{configured:true,...result,health:C.health()});
- for(const change of [v=>v.features[0].properties.warninglevel='BLUE',v=>v.features[0].geometry.coordinates[0][0][0]=999,v=>v.exceededTransferLimit=true,v=>v.features.push(structuredClone(v.features[0]))]){const bad=structuredClone(raw);change(bad);assert.throws(()=>normalize('metoffice-warnings-esri',bad));}
+ for(const change of [v=>v.features[0].properties.warninglevel='BLUE',v=>v.features[0].geometry.coordinates[0][0][0]=999,v=>v.exceededTransferLimit=true]){const bad=structuredClone(raw);change(bad);assert.throws(()=>normalize('metoffice-warnings-esri',bad));}
  assert.equal(normalize('metoffice-warnings-esri',{type:'FeatureCollection',features:[]}).records.length,0);
+});
+
+test('one odd UK warning does not hide the others: texts may be empty, and what cannot be read is counted',()=>{
+ const raw=JSON.parse(readFileSync('tests/fixtures/public-hazards/warning-areas.json','utf8'));
+ const more=(id,change)=>{const f=structuredClone(raw.features[0]);f.properties.GlobalID=id;change(f);raw.features.push(f);};
+ more('no-texts',f=>{for(const k of ['whatToExpect','warningVersion','affectedAreas','warningheadline','warningFurtherDetails'])f.properties[k]=null;});
+ more('no-end',f=>{f.properties.validtodate=null;});more('odd-shape',f=>{f.geometry=null;});raw.features.push(structuredClone(raw.features[0]));
+ const result=normalize('metoffice-warnings-esri',raw),[first,bare]=result.records;
+ assert.deepEqual(result.records.map(r=>r.id),[raw.features[0].properties.GlobalID,'no-texts']);assert.equal(result.components[0].unreadable,3);
+ assert.deepEqual([bare.domainPayload.headline,bare.domainPayload.whatToExpect,bare.domainPayload.details,bare.domainPayload.affectedAreas],[first.domainPayload.title,'',[],[]]);
+ const batch={configured:true,...structuredClone(result),health:C.health()};assert.equal(H.validBatch('metoffice-warnings-esri',batch).records.length,2);
+ batch.records[1].domainPayload.url='https://evil.example/';assert.deepEqual(H.validBatch('metoffice-warnings-esri',batch).records.map(r=>r.id),[first.id]);assert.equal(batch.components[0].unreadable,4);
+ const xml=readFileSync('tests/fixtures/public-hazards/warnings.xml','utf8'),item=xml.match(/<item>[\s\S]*?<\/item>/)[0];
+ const odd=item.replaceAll('Yellow warning','Purple warning').replace(/(<guid[^>]*>)/,'$1x'),summaries=normalize('metoffice-warnings-rss',xml.replace(item,item+odd+item));
+ assert.equal(summaries.records.length,1);assert.equal(summaries.components[0].unreadable,2);
+});
+
+test('long area texts are read in no time',()=>{
+ const out=execFileSync('python3',['-c',`
+import time
+from providers.public_hazards import area_list
+assert area_list('Wales (Cardiff, Newport);\\n\\nSW Scotland, Lothian Borders (West Lothian)')==[dict(regionName='Wales',subRegions=['Cardiff','Newport']),dict(regionName='SW Scotland, Lothian Borders',subRegions=['West Lothian'])]
+assert area_list('Grampian ()')==[dict(regionName='Grampian',subRegions=[])] and area_list('no brackets')==[] and area_list(None)==[] and area_list('(a) b) c (d')==[]
+start=time.time()
+for text in (' '*100000,'a '*50000,'('*100000,'a ('*30000,'x (y'*20000+')'): area_list(text)
+assert time.time()-start<1, time.time()-start
+print('ok')`],{encoding:'utf8'});assert.equal(out.trim(),'ok');
 });
 
 test('USGS volcano notices gain official summit locations by volcano number, without inventing missing ones', () => {

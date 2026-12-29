@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../../app.js", import.meta.url), "utf8");
 const settingsSource = readFileSync(new URL("../../client/settings.js", import.meta.url), "utf8");
 const locationSource = readFileSync(new URL("../../client/location.js", import.meta.url), "utf8");
 const exports = [
-  "bindControls", "checkProximityAlert", "toggleNotifications", "runSearch", "syncWindowButtons", "saveSettings", "state", "els", "setLightningVisible", "connectFeed", "initializeRevisionHistory", "persistRevisions", "loadProviderHistory", "ingestStrikes", "appendStrikeTimeline", "trimMemory",
+  "bindControls", "initMap", "pruneDatabase", "applyActivePalette", "checkProximityAlert", "showLightningStatus", "clock", "selectThemeSource", "updateNotificationUI", "renderHazardAlerts", "toggleNotifications", "runSearch", "syncWindowButtons", "saveSettings", "state", "els", "setLightningVisible", "connectFeed", "initializeRevisionHistory", "persistRevisions", "loadProviderHistory", "ingestStrikes", "appendStrikeTimeline", "trimMemory",
   "timelineIndexAtOrAfter", "displayLongitude", "strikeIsInBounds", "render",
   "scheduleStats", "selectWindow", "handleVisibilityChange", "strikeDistance",
   "updateProximityStats", "loadHistory", "storeStrikes", "flushStrikes", "startDemo",
@@ -43,7 +43,8 @@ function element() {
   };
 }
 
-export function loadApp({ search = "", indexedDB, keyRange, storage, notificationPermission = "unsupported", fetch = async () => ({ ok: true, json: async () => ({ available: false }) }) } = {}) {
+// `clockError` is how far this computer's clock is ahead of the real time.
+export function loadApp({ clockError = 0, search = "", indexedDB, keyRange, storage, notificationPermission = "unsupported", fetch = async () => ({ ok: true, json: async () => ({ available: false }) }) } = {}) {
   let now = 1800000000000;
   let nextTimer = 1;
   const timers = new Map();
@@ -64,11 +65,12 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
     createElement: element,
   };
   class TestDate extends Date {
-    constructor(...args) { super(...(args.length ? args : [now])); }
-    static now() { return now; }
+    constructor(...args) { super(...(args.length ? args : [now + clockError])); }
+    static now() { return now + clockError; }
   }
   const context = vm.createContext({
     Date: TestDate,
+    performance: { now: () => now },
     AbortController,
     location: { search },
     URLSearchParams,
@@ -125,7 +127,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
   vm.runInContext(readFileSync(new URL("../../core/history.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/registry.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/lightning.js", import.meta.url), "utf8"), context);
-  for (const file of ["core/lightning.js", "providers/satellite-lightning.js", "client/lightning-feed.js"]) vm.runInContext(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"), context);
+  for (const file of ["core/clock.js", "core/lightning.js", "providers/satellite-lightning.js", "client/lightning-feed.js"]) vm.runInContext(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../providers/geocoding.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../platform/browser.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../platform/strike-cache.js", import.meta.url), "utf8"), context);
@@ -149,7 +151,7 @@ export function loadApp({ search = "", indexedDB, keyRange, storage, notificatio
     removeLayer(marker) { markers.delete(marker); },
   };
   return {
-    ...app, useStrikeStorage: (methods) => Object.assign(context.StormtracePlatform.strikeStorage, methods), notifications, navigator: context.navigator, document, elements, bounds, markers, timers,
+    ...app, context, useStrikeStorage: (methods) => Object.assign(context.StormtracePlatform.strikeStorage, methods), notifications, navigator: context.navigator, document, elements, bounds, markers, timers,
     now: () => now,
     advance(milliseconds) {
       const target = now + milliseconds;

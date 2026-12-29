@@ -7,6 +7,7 @@ from datetime import datetime
 from urllib.request import Request, build_opener
 from providers.metoffice_warnings import NoRedirect
 from urllib.error import HTTPError, URLError
+from providers.entries import left_out, read_each
 from providers.source_registry import SOURCES
 
 ID = 'ea-floods'
@@ -29,7 +30,8 @@ def source_time(value):
     except (ValueError, OverflowError):
         raise FloodError() from None
 
-def normalize_floods(payload, fetched):
+def read_floods(payload, fetched):
+    """The list, and how many entries could not be read."""
     if not isinstance(payload, dict) or not isinstance(payload.get('items'), list) or len(payload['items']) > 10000:
         raise FloodError()
     meta = payload.get('meta') if payload.get('meta') is not None else {}
@@ -37,12 +39,15 @@ def normalize_floods(payload, fetched):
         raise FloodError()
     if (meta.get('offset') or 0) > 0 or (meta.get('limit') is not None and len(payload['items']) >= meta['limit']):
         raise FloodError()
-    records = []
-    for p in payload['items']:
+    records, seen = [], set()
+    def read(p):
         if not isinstance(p, dict) or not isinstance(p.get('floodAreaID'), str) or not re.fullmatch(r'[A-Za-z0-9_-]+', p['floodAreaID']) or p.get('@id') not in [s + '//environment.data.gov.uk/flood-monitoring/id/floods/' + p['floodAreaID'] for s in ('http:', 'https:')] or type(p.get('severityLevel')) is not int or p['severityLevel'] not in (1,2,3,4) or not isinstance(p.get('severity'), str) or not p['severity'].strip() or not isinstance(p.get('description'), str) or not p['description'].strip() or (p.get('message') is not None and not isinstance(p['message'], str)):
             raise FloodError()
-        source_times = dict(reviewed=p.get('timeRaised'), messageChanged=p.get('timeMessageChanged'), severityChanged=p.get('timeSeverityChanged'))
-        times = [source_time(v) for v in source_times.values()]
+        if p['@id'] in seen:
+            raise FloodError()
+        # A warning without one of its times still counts; the time is then unknown.
+        source_times = {k: '' if p.get(name) is None else p[name] for k, name in (('reviewed', 'timeRaised'), ('messageChanged', 'timeMessageChanged'), ('severityChanged', 'timeSeverityChanged'))}
+        times = [None if v == '' else source_time(v) for v in source_times.values()]
         updated = max(times) if all(v is not None for v in times) else None
         area = p.get('floodArea')
         if area is not None and not isinstance(area, (str, dict)):
@@ -51,9 +56,11 @@ def normalize_floods(payload, fetched):
         if any(area.get(k) is not None and not isinstance(area[k], str) for k in ('county', 'riverOrSea')):
             raise FloodError()
         records.append(dict(id=p['@id'], kind='warning', provider=ID, sourceAuthority=SOURCE['authority'], observedAt=None, updatedAt=updated, validFrom=None, validTo=None, geometry=None, sourceSeverity=dict(level=p['severityLevel'], classification=p['severity']), displayPriority=['urgent','high','normal','low'][p['severityLevel']-1], provenance=dict(provider=ID, sourceAuthority=SOURCE['authority'], sourceUrl=SOURCE['homepage'], upstreamId=p['@id'], fetchedAt=fetched, observedAt=None, updatedAt=updated, transformations=['ea-flood-monitoring-normalization-v1']), domainPayload=dict(status='NO_LONGER_IN_FORCE' if p['severityLevel']==4 else 'ACTIVE', level=p['severityLevel'], classification=p['severity'], headline=p['description'], description=p.get('message') or '', areaId=p['floodAreaID'], county=area.get('county') or '', riverOrSea=area.get('riverOrSea') or '', sourceTimes=source_times, sourceFields=p)))
-    if len({r['id'] for r in records}) != len(records):
-        raise FloodError()
-    return records
+        seen.add(p['@id'])
+    return records, read_each(payload['items'], read, FloodError)
+
+def normalize_floods(payload, fetched):
+    return read_floods(payload, fetched)[0]
 
 class EnglandFloodProvider:
     def __init__(self, opener=None, clock=lambda: int(time.time()*1000)):
@@ -69,9 +76,9 @@ class EnglandFloodProvider:
                 with self.opener(Request(URL, headers={'Accept':'application/json'}), timeout=15) as response:
                     body = response.read(10000001)
                     if len(body)>10000000: raise FloodError()
-                records = normalize_floods(json.loads(body), self.clock())
+                records, unreadable = read_floods(json.loads(body), self.clock())
                 self.health.update(lastSuccessfulFetch=self.clock(), lastError=None, consecutiveFailures=0, available=True)
-                self.last_result = dict(records=records, observations=[], sourceDataTimestamp=None, health={**self.health, 'freshness':'fresh'})
+                self.last_result = dict(records=records, observations=[], sourceDataTimestamp=None, **left_out(unreadable, self.clock()), health={**self.health, 'freshness':'fresh'})
                 return json.loads(json.dumps(self.last_result))
             except (FloodError, HTTPError, URLError, OSError, ValueError) as error:
                 if isinstance(error, FloodError): typed=error
