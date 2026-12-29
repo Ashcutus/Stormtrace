@@ -251,7 +251,7 @@
     initMap();
     if (!state.welcomeSeen && !isDemo) $('#welcomeDialog')?.showModal?.();
     globalThis.StormtraceRadar.mountRadar({ map: state.map, demo: isDemo });
-    mapHazards = globalThis.StormtraceMapHazards.mount({ map: state.map, demo: isDemo });
+    mapHazards = globalThis.StormtraceMapHazards.mount({ map: state.map, demo: isDemo, notify: toast });
     startHazardAlerts();
     globalThis.StormtraceEarthquakes.mountEarthquakes({ map: state.map, demo: isDemo, mapHazards });
     await startReceiver();
@@ -368,7 +368,7 @@
         onProblem: () => showMapMessage("Map not loaded", "The map service could not be reached. Stormtrace keeps trying."),
       });
     };
-    const useRasterMap = () => {
+    const useRasterMap = (slow = false) => {
       // Software-rendered WebKit installations may not support WebGL2.
       if (state.tileLayer) state.map.removeLayer(state.tileLayer);
       const kept = keepMap(() => tiles.redraw());
@@ -378,7 +378,7 @@
       const tiles = state.tileLayer;
       tiles.on("tileload", () => kept.loaded()).on("tileerror", () => kept.failed()).addTo(state.map);
       applyMapAppearance();
-      toast("Standard map loaded", "The detailed map needs WebGL2, so standard map tiles are shown. Search results still use English.");
+      toast("Standard map loaded", `${slow ? "The detailed map took too long to load" : "The detailed map needs WebGL2"}, so standard map tiles are shown. Search results still use English.`);
     };
     window.addEventListener("online", () => state.baseMap?.refresh());
     try {
@@ -402,7 +402,7 @@
         // A tile the service does not have is no trouble; no answer is.
         else if (!(status >= 400 && status < 500)) kept.failed();
       });
-      setTimeout(() => { if (!loaded && !kept.missing && state.tileLayer === vector) useRasterMap(); }, 30000);
+      setTimeout(() => { if (!loaded && !kept.missing && state.tileLayer === vector) useRasterMap(true); }, 30000);
     } catch (error) {
       useRasterMap();
     }
@@ -551,7 +551,7 @@
     els.paletteGrid.querySelectorAll('input[type="color"]').forEach((input) => {
       input.addEventListener("input", () => {
         const key = input.dataset.paletteKey;
-        state.customPalette = { ...(state.customPalette || editablePalette(state.systemPalette)), [key]: input.value };
+        paletteDraft = { ...(paletteDraft || state.customPalette || editablePalette(state.systemPalette)), [key]: input.value };
         input.nextElementSibling.textContent = input.value;
         $("#appearanceState").textContent="Colour edits are pending. Select Apply custom colours to use and save them; closing leaves the applied colours unchanged.";
       });
@@ -563,6 +563,7 @@
     });
     els.applyCustomTheme.addEventListener("click", () => {
       state.themeSource = "custom";
+      if (paletteDraft) state.customPalette = paletteDraft;
       applyActivePalette();
       saveSettings();
       syncThemeDialog();
@@ -851,7 +852,10 @@
     if (state.themeSource === "system") toast("Following Omarchy", `${state.systemPalette.name} is now driving Stormtrace.`);
   }
 
+  /** Colours being tried in the dialog. Whenever it shows the applied ones again, these are forgotten. */
+  let paletteDraft = null;
   function syncThemeDialog() {
+    paletteDraft = null;
     if (!els.paletteGrid) return;
     els.currentThemeName.textContent = state.systemPalette.name || "Current system theme";
     const modeSelect = $("#themeMode");
@@ -903,6 +907,7 @@
     els.statusDot.className = `pulse-dot ${kind === "live" ? "live" : kind === "error" ? "error" : kind === "paused" ? "paused" : ""}`;
     els.statusLabel.textContent = label;
     els.statusDetail.textContent = detail;
+    els.statusDetail.title = detail; // A narrow header cuts it short.
   }
 
   globalThis.StormtraceDiagnostics?.start(() => ({ markers: state.strikeMarkers.size, strikes: state.strikes.size, pendingWrites: state.pendingWrites.size, paused: Number(state.monitoringPaused) }));
@@ -957,12 +962,14 @@
     if (state.monitoringPaused) return;
     clock.refresh();
     scheduleStats(); // An answer that does not come changes what can be said about the last hour, too.
-    const trouble = [stopped.length ? `${stopped.join(" and ")} ${stopped.length > 1 ? "have" : "has"} stopped sending data` : "", failed.length ? `${failed.join(" and ")} could not be reached` : ""].filter(Boolean).join(" · ");
+    const list = (names) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+    // What is wrong comes first: a narrow header cuts the end off.
+    const trouble = [stopped.length ? `No new data from ${list(stopped)}` : "", failed.length ? `Could not reach ${list(failed)}` : ""].filter(Boolean).join(" · ");
     if (!watching.length) setStatus("paused", "No coverage here", "No free lightning satellite watches this area");
     else if (failed.length === watching.length) setStatus("error", "Reconnecting", trouble);
     else if (stopped.length + failed.length === watching.length) setStatus("error", "No live data", trouble);
     else if (trouble) setStatus("error", "Degraded", trouble);
-    else if (gaps.length) setStatus("error", "Degraded", `Some ${gaps.join(" and ")} data is missing`);
+    else if (gaps.length) setStatus("error", "Degraded", `Some data is missing from ${list(gaps)}`);
     else if (waiting.length === watching.length) setStatus("connecting", "Connecting", "Loading recent lightning…");
     else setStatus("live", "Live", `${watching.join(" · ")}${clockError() ? ` · this clock is ${clockError()}` : ""}`);
   }
@@ -1380,7 +1387,7 @@
       state.lastStatsUpdate = Date.now();
       const windowStart = timelineIndexAtOrAfter(selectedCutoff());
       updateRate(windowStart);
-      updateHotspots(state.strikeTimeline, windowStart);
+      updateHotspots(state.strikeTimeline, timelineIndexAtOrAfter(clock.now() - 60 * 60 * 1000 - WINDOW_REACH_MS));
       updateProximityStats();
     }, delay);
   }
@@ -1662,7 +1669,7 @@
     }
 
     els.hotspotFocus.disabled = false;
-    const max = state.hotspots[0].count;
+    const max = state.hotspots[0].count, focused = document.activeElement?.closest?.(".hotspot-row")?.dataset.index;
     els.hotspotList.innerHTML = state.hotspots.map((hotspot, index) => `
       <div class="hotspot-row" data-index="${index}" role="button" tabindex="0">
         <span class="hotspot-rank">${String(index + 1).padStart(2, "0")}</span>
@@ -1672,6 +1679,8 @@
         </div>
       </div>
     `).join("");
+    // New rows would otherwise take the keyboard's place away.
+    if (focused !== undefined) els.hotspotList.querySelector(`[data-index="${focused}"]`)?.focus();
   }
 
   function focusHotspot(index) {
@@ -1895,7 +1904,7 @@
     }).addTo(state.rangeLayer);
     L.marker([state.userLocation.lat, state.userLocation.lon], {
       icon: L.divIcon({ className: "", html: '<div class="home-marker"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }),
-      zIndexOffset: 1000,
+      zIndexOffset: 1000, interactive: false, keyboard: false, // It has nothing to open.
     }).addTo(state.homeLayer);
     updateLocationUI();
   }
@@ -1905,7 +1914,7 @@
       state.notificationsEnabled = false;
       updateNotificationUI();
       saveSettings();
-      toast("Lightning notifications paused", `Your ${state.radiusMiles}-mile monitoring radius remains configured.`);
+      toast("Desktop alerts off", "This includes the hazards ticked below. Your radius and choices are kept.");
       return;
     }
 
@@ -1922,18 +1931,18 @@
     state.notificationsEnabled = permission === "granted";
     updateNotificationUI();
     saveSettings();
-    if (state.notificationsEnabled) toast("Proximity alerts armed", `You’ll be notified about strikes within ${state.radiusMiles} miles.`);
+    if (state.notificationsEnabled) toast("Desktop alerts on", `You’ll be notified about lightning within ${state.radiusMiles} miles, and about anything ticked below.`);
     else toast("Permission needed", "Enable desktop notifications for Stormtrace.");
   }
 
   function updateNotificationUI() {
     els.notificationToggle.checked = state.notificationsEnabled;
     const permission = platform.notificationAdapter.permission();
-    if (els.notificationState) els.notificationState.textContent = permission === "denied" ? "Blocked by the system" : !state.notificationsEnabled ? "Off" : lightningIsWatchedHere() ? `On · within ${state.radiusMiles} mi` : "On · not for lightning";
+    if (els.notificationState) els.notificationState.textContent = permission === "denied" ? "Blocked by the system" : !state.notificationsEnabled ? "Off" : permission !== "granted" ? "Permission needed" : lightningIsWatchedHere() ? `On · within ${state.radiusMiles} mi` : "On · not for lightning";
     if (permission === "denied") {
       els.permissionNote.textContent = "Desktop notifications are blocked. Location stays on this device.";
     } else if (state.notificationsEnabled) {
-      els.permissionNote.textContent = `Armed with a 2-minute cooldown. Location and alerts remain on this device.`;
+      els.permissionNote.textContent = "At most one lightning alert every two minutes. Your location and alerts stay on this device.";
     } else {
       els.permissionNote.textContent = "Notifications remain on this device. Monitoring points and distance calculations stay local. External maps, search and system location may make network requests.";
     }
@@ -1958,7 +1967,7 @@
     const timeline = state.strikeTimeline;
     const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
     let nearbyCount = 0;
-    let closestDistance = Infinity;
+    let closestDistance = Infinity, closestIsRough = false; // Satellites place lightning to about 10 km.
     let newestNearby = 0;
     for (let index = start; index < timeline.length; index += 1) {
       const strike = timeline[index];
@@ -1970,12 +1979,12 @@
         const seen = (strike.latest ?? strike.time) + (SATELLITE_DELAY[strike.satellite] ?? 0);
         if (seen > newestNearby) newestNearby = seen;
       }
-      if (distance < closestDistance) closestDistance = distance;
+      if (distance < closestDistance) { closestDistance = distance; closestIsRough = Boolean(strike.satellite); }
     }
     // Worked out afresh, so moving the place or the radius also changes what the bar says.
     state.lastNearbyStrikeAt = newestNearby;
     els.nearbyCount.textContent = nearbyCount ? nearbyCount.toLocaleString() : homeIsUnwatched() || "0";
-    els.closestStrike.textContent = Number.isFinite(closestDistance) ? formatMiles(closestDistance) : "—";
+    els.closestStrike.textContent = Number.isFinite(closestDistance) ? `${closestIsRough ? "~" : ""}${formatMiles(closestDistance)}` : "—";
     publishBarStatus();
   }
 
@@ -2014,7 +2023,8 @@
         return `${HAZARD_LABELS[kind]}: ${count ? `${count} affecting you` : status.unchecked ? "none found yet" : status.unreadable ? "none found" : "none affecting you"}${status.unchecked ? ` (${status.unchecked} ${status.unchecked === 1 ? "area" : "areas"} still to check)` : ""}${status.unreadable ? ` (${status.unreadable} could not be read)` : ""}${status.error ? " (last check failed)" : ""}`;
       });
       const checked = Math.max(0, ...Object.values(alertState.status).map((s) => s.checkedAt || 0));
-      node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}`;
+      const vague = state.userLocation.source !== "manual" && state.userLocation.accuracy >= 1000 ? state.userLocation.accuracy : 0;
+      node.textContent = `${parts.join(" · ")}.${checked ? ` Checked ${UI.date(checked)}.` : ""}${state.notificationsEnabled ? "" : " Turn on Desktop alerts for notifications."}${vague ? ` Your location is only known to within ${formatMiles(vague / 1609.344)}, so check the maps for warnings close by.` : ""}`;
     }
     publishBarStatus();
   }
@@ -2058,15 +2068,30 @@
     toast("Nearby lightning detected", `${formatMiles(distance)} from your location.`);
   }
 
+  const ANGLE = String.raw`([-+]?\d+(?:\.\d+)?)\s*(?:°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*(?:(\d+(?:\.\d+)?)\s*["″]\s*)?)?)?`;
+  const COORDINATES = new RegExp(`^${ANGLE}([NSEW])?(?:\\s*[,;/]\\s*|\\s+|(?<=[NSEW°'′"″]))${ANGLE}([NSEW])?$`, "i");
+  /** Two coordinates as people, or this page, write them; null for anything else. They are read here and never looked up. */
+  function readCoordinates(text) {
+    const match = COORDINATES.exec(text.trim().replace(/[−–]/g, "-"));
+    if (!match) return null;
+    const read = ([degrees, minutes = 0, seconds = 0, letter = ""]) => {
+      const size = Math.abs(Number(degrees)) + Number(minutes) / 60 + Number(seconds) / 3600;
+      return { value: degrees.startsWith("-") || /[SW]/i.test(letter) ? -size : size, axis: /[NS]/i.test(letter) ? "lat" : letter ? "lon" : "" };
+    };
+    const first = read(match.slice(1, 5)), second = read(match.slice(5, 9));
+    if (first.axis && first.axis === second.axis) return { lat: NaN, lon: NaN };
+    const swapped = first.axis === "lon" || second.axis === "lat";
+    return { lat: (swapped ? second : first).value, lon: (swapped ? first : second).value };
+  }
+
   let searchGeneration=0, searchSelection=-1;
   async function runSearch(query) {
     const generation=++searchGeneration;searchSelection=-1;
     const value = query.trim();
     if (!value) return;
-    const coordinateMatch = value.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
-    if (coordinateMatch) {
-      const lat = Number(coordinateMatch[1]);
-      const lon = Number(coordinateMatch[2]);
+    const coordinates = readCoordinates(value);
+    if (coordinates) {
+      const { lat, lon } = coordinates;
       if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
         state.map?.flyTo([lat, lon], 7, { ...UI.flyOptions(1) });
         els.placeSearch.value = formatCoordinates(lat, lon);
@@ -2075,7 +2100,7 @@
       }
     }
 
-    if (coordinateMatch) { $('#searchStatus').textContent='Coordinates are out of range. Use latitude −90 to 90, longitude −180 to 180.';toast('Check coordinates',$('#searchStatus').textContent);return; }
+    if (coordinates) { $('#searchStatus').textContent='Coordinates are out of range. Use latitude −90 to 90, longitude −180 to 180.';toast('Check coordinates',$('#searchStatus').textContent);return; }
     els.searchResults.hidden = false;els.placeSearch.setAttribute('aria-expanded','true');
     els.searchResults.innerHTML = '<div class="empty-state" style="padding:9px">Searching map index…</div>';
     try {

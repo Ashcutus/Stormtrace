@@ -48,7 +48,7 @@
     const close=add('button','Close','mini-button');close.type='button';close.addEventListener('click',()=>document.dispatchEvent?.(new Event('closehazardpopup')));
     return node;
   }
-  function mount({ map, demo = false }) {
+  function mount({ map, demo = false, notify = () => {} }) {
     const $ = id => document.getElementById(id), floodToggle = $('mapFloods'), quakeToggle = $('mapQuakes');
     if (!map || !floodToggle || !quakeToggle) return;
     const floods = L.layerGroup().addTo(map), quakes = L.layerGroup().addTo(map), shaking = L.layerGroup().addTo(map), selected = L.layerGroup().addTo(map);
@@ -129,19 +129,21 @@
     async function showFlood(event, health = floodHealth, cached = false) {
       document.dispatchEvent?.(new Event('clearselectedhazard'));
       const token = ++selectionGeneration;
+      // The list has closed by now and Layers may be, so a message only in there would not be seen.
+      const missing = (message) => { $('mapHazardStatus').textContent = message; notify('Flood area not shown', message); };
       $('mapHazardStatus').textContent = 'Loading the selected flood warning area…';
       try {
         const result = await json(`/api/floods/area?id=${encodeURIComponent(event.domainPayload.areaId)}`);
         if (token !== selectionGeneration) return;
         const valid = result.features.filter((feature) => StormtraceCore.normalizeGeometry(feature.geometry));
-        if (!valid.length) { $('mapHazardStatus').textContent = 'No published area outline for this warning; use the GOV.UK link.'; return; }
+        if (!valid.length) { missing('This warning has no published area outline. Open it on GOV.UK from the Floods list.'); return; }
         const popupNode = floodPopup(event, health, cached);
         const shapes = valid.map((feature) => L.geoJSON(StormtraceCore.geometryFeature(feature.geometry), { bubblingMouseEvents: false, style: { color: '#ffffff', weight: 3, fillColor: event.domainPayload.level <= 2 ? '#ff715b' : '#ad79ff', fillOpacity: .25 } }).bindPopup(popupNode, UI.popupOptions()).addTo(selected));
         const bounds = shapes.reduce((all, shape) => all ? all.extend(shape.getBounds()) : shape.getBounds(), null);
         UI.showOnMap(map, (options) => bounds && map.fitBounds(bounds, { padding: [30, 30], maxZoom: 11, ...options }), shapes[0]);
         $('mapHazardStatus').textContent = 'Selected flood warning area shown. Clear it from Layers.';
         document.dispatchEvent?.(new CustomEvent('hazardselected', { detail: { label: event.domainPayload.headline } }));
-      } catch { if (token === selectionGeneration) $('mapHazardStatus').textContent = 'The selected flood area could not be retrieved; use the GOV.UK link.'; }
+      } catch { if (token === selectionGeneration) missing('Its area could not be retrieved. Try again, or open the warning on GOV.UK from the Floods list.'); }
     }
     return {
       showFlood,

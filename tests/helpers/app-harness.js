@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../../app.js", import.meta.url), "utf8");
 const settingsSource = readFileSync(new URL("../../client/settings.js", import.meta.url), "utf8");
 const locationSource = readFileSync(new URL("../../client/location.js", import.meta.url), "utf8");
 const exports = [
-  "bindControls", "checkProximityAlert", "showLightningStatus", "clock", "toggleNotifications", "runSearch", "syncWindowButtons", "saveSettings", "state", "els", "setLightningVisible", "connectFeed", "initializeRevisionHistory", "persistRevisions", "loadProviderHistory", "ingestStrikes", "appendStrikeTimeline", "trimMemory",
+  "bindControls", "checkProximityAlert", "showLightningStatus", "clock", "selectThemeSource", "updateNotificationUI", "renderHazardAlerts", "toggleNotifications", "runSearch", "syncWindowButtons", "saveSettings", "state", "els", "setLightningVisible", "connectFeed", "initializeRevisionHistory", "persistRevisions", "loadProviderHistory", "ingestStrikes", "appendStrikeTimeline", "trimMemory",
   "timelineIndexAtOrAfter", "displayLongitude", "strikeIsInBounds", "render",
   "scheduleStats", "selectWindow", "handleVisibilityChange", "strikeDistance",
   "updateProximityStats", "loadHistory", "storeStrikes", "flushStrikes", "startDemo",

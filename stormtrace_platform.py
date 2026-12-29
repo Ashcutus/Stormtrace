@@ -102,8 +102,11 @@ def hyprland_window_commands(client, monitor, default_size, min_size):
     """
     scale = max(1.0, float(monitor.get("scale") or 1))
     reserved = monitor.get("reserved") or [0, 0, 0, 0]
-    available_width = float(monitor.get("width") or default_size[0]) / scale
-    available_height = float(monitor.get("height") or default_size[1]) / scale
+    screen = [monitor.get("width"), monitor.get("height")]
+    # Hyprland gives the size of the panel itself; a quarter turn swaps the two.
+    if int(monitor.get("transform") or 0) % 2: screen.reverse()
+    available_width = float(screen[0] or default_size[0]) / scale
+    available_height = float(screen[1] or default_size[1]) / scale
     available_width -= float(reserved[0] + reserved[2])
     available_height -= float(reserved[1] + reserved[3])
     width = min(default_size[0], max(min_size[0], int(available_width * 0.84)))

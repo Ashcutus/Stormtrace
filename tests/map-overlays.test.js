@@ -46,6 +46,17 @@ test('map layer disabling prevents pending responses restoring points',async()=>
   assert.ok(layers.every(l=>l.items.length===0));assert.equal(elements.mapHazardStatus.textContent,'Additional hazard layers off.');
  } finally {Object.assign(globalThis,saved);}
 });
+test('a flood area that cannot be shown is said where it is seen',async()=>{
+ const saved={document:globalThis.document,L:globalThis.L,fetch:globalThis.fetch},told=[],elements={};
+ globalThis.document={hidden:false,getElementById:id=>elements[id]||={checked:false,textContent:'',addEventListener(){}},addEventListener(){},createElement:()=>({textContent:''})};
+ globalThis.L={layerGroup:()=>({addTo(){return this;},clearLayers(){}})};
+ try {
+  await import('../client/map-hazards.js');const view=globalThis.StormtraceMapHazards.mount({map:{},notify:(title,body)=>told.push([title,body])}),event={domainPayload:{areaId:'x',level:2,headline:'River'}};
+  globalThis.fetch=async()=>new Response('{}',{status:502});await view.showFlood(event);
+  globalThis.fetch=async()=>new Response(JSON.stringify({features:[]}));await view.showFlood(event);
+  assert.deepEqual(told.map(([title])=>title),['Flood area not shown','Flood area not shown']);assert.match(told[0][1],/could not be retrieved.*GOV\.UK/);assert.match(told[1][1],/no published area outline.*GOV\.UK/);
+ } finally {Object.assign(globalThis,saved);}
+});
 test('quake popup hides actions until availability is known, and keeps missing products distinct from errors',async()=>{
  const previous=globalThis.document;
  globalThis.document={createElement:()=>({textContent:'',children:[],append(...nodes){this.children.push(...nodes);},addEventListener(type,fn){this[type]=fn;}})};

@@ -85,10 +85,10 @@ for (const [name, clockError] of [["three minutes fast", 3 * MINUTE], ["two minu
 test("a satellite that has stopped is never shown as live, nor its silence as no lightning", () => {
   const app = loadApp(), status = (value) => { app.showLightningStatus({ watching: ["GOES-19", "Meteosat"], failed: [], gaps: [], stopped: [], waiting: [], ...value }); return [app.els.statusLabel.textContent, app.els.statusDetail.textContent]; };
   assert.deepEqual(status({}), ["Live", "GOES-19 · Meteosat"]);
-  assert.deepEqual(status({ stopped: ["GOES-19"] }), ["Degraded", "GOES-19 has stopped sending data"]);
-  assert.deepEqual(status({ stopped: ["GOES-19"], failed: ["Meteosat"] }), ["No live data", "GOES-19 has stopped sending data · Meteosat could not be reached"]);
-  assert.deepEqual(status({ watching: ["GOES-19"], stopped: ["GOES-19"] }), ["No live data", "GOES-19 has stopped sending data"]);
-  assert.deepEqual(status({ stopped: ["GOES-19", "Meteosat"] }), ["No live data", "GOES-19 and Meteosat have stopped sending data"]);
+  assert.deepEqual(status({ stopped: ["GOES-19"] }), ["Degraded", "No new data from GOES-19"]);
+  assert.deepEqual(status({ stopped: ["GOES-19"], failed: ["Meteosat"] }), ["No live data", "No new data from GOES-19 · Could not reach Meteosat"]);
+  assert.deepEqual(status({ watching: ["GOES-19"], stopped: ["GOES-19"] }), ["No live data", "No new data from GOES-19"]);
+  assert.deepEqual(status({ stopped: ["GOES-19", "Meteosat"] }), ["No live data", "No new data from GOES-19 and Meteosat"]);
   Object.assign(app.state, { userLocation: tampa, radiusMiles: 20 });
   const nearby = () => { app.updateProximityStats(); return app.els.nearbyCount.textContent; };
   assert.equal(nearby(), "—", "nothing has been heard yet");

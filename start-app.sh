@@ -80,7 +80,12 @@ stop_managed_server() {
     return 0
   fi
   cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline")
-  [[ $cmdline == *"/server.js"* || $cmdline == *"/server.py"* ]] || return 1
+  # Process numbers are used again, so this one may belong to another program by now.
+  if [[ $cmdline != *" $APP_DIR/server.js "* && $cmdline != *" $APP_DIR/server.py "* ]]; then
+    rm -f "$RUNTIME_DIR/server.pid"
+    server_responding && return 1
+    return 0
+  fi
   kill "$pid" 2>/dev/null || return 1
   for _ in {1..20}; do
     if ! kill -0 "$pid" 2>/dev/null; then
