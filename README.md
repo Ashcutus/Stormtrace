@@ -252,6 +252,8 @@ journalctl --user -u stormtrace-receiver.service
 python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.1"); from gi.repository import Gtk, WebKit2'
 ```
 
+If the last line reports that `WebKit2` is not available, an Omarchy update has removed the web view as unused. Put it back with `omarchy pkg add webkit2gtk-4.1`; installed that way, it stays.
+
 If a crash left the service running, stop it with:
 
 ```bash
