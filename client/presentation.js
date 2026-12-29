@@ -80,10 +80,12 @@
     const reason=h.lastError?.status===403?'The source blocked access (403); use its official website.':h.lastError?.code==='parse'||h.lastError?.code==='malformed'?'The source response could not be read. Try again or use the official website.':h.lastError?.code==='network'||h.lastError?.code==='timeout'?'Connection failed. Check network access and retry.':h.lastError||componentFailure?'One or more source products could not be retrieved.':h.lastSuccessfulFetch?'Source information is older than expected.':'Not checked yet. Select Refresh to retrieve data.';
     if (state.cached || h.lastError || !['fresh','delayed'].includes(fresh)) return `${count ? 'Cached information. ' : ''}${checked} ${reason}${wait}`;
     const partial=state.components?.filter(c=>c.error).length;
-    return `${partial?'Partial coverage. ':''}${checked}${fresh === 'delayed' ? ' Source information is delayed.' : ''} ${count} ${noun}.${count?'':' An empty feed is not an all-clear.'}`;
+    // Entries that could not be read may matter here, so an empty list must not look complete.
+    const lost=(state.components||[]).reduce((sum,c)=>sum+(c.unreadable||0),0),odd=lost?` ${lost} ${lost===1?'entry':'entries'} could not be read; check the official source.`:'';
+    return `${partial?'Partial coverage. ':''}${checked}${fresh === 'delayed' ? ' Source information is delayed.' : ''} ${count} ${noun}.${odd}${count?'':' An empty feed is not an all-clear.'}`;
   }
   // Display rounding only; the source value stays unchanged in the record.
-  function depth(km) { return `${Math.round(km * 10) / 10} km`; }
+  function depth(km) { return km == null ? 'not supplied' : `${Math.round(km * 10) / 10} km`; }
   function announce(id, message) { const n=document.getElementById(id); if (n) n.textContent=message; }
   function sourceStatus(id,state) {
     const n=document.getElementById(id);if (!n) return;

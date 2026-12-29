@@ -5,12 +5,11 @@
   const UI = globalThis.StormtraceUI;
   function validBatch(payload) {
     if (payload?.configured !== true || !payload.health || !Array.isArray(payload.records) || !Array.isArray(payload.observations)) throw new C.ProviderError('malformed', ID, 'local_response');
-    for (const event of [...payload.records, ...payload.observations]) {
+    return C.keepReadable(payload, (event) => {
       C.event(event);
       const p = event.domainPayload;
       if (event.provider !== ID || event.kind !== 'warning' || ![1,2,3,4].includes(p.level) || p.status !== (p.level === 4 ? 'NO_LONGER_IN_FORCE' : 'ACTIVE') || !['headline','description','classification','county','riverOrSea'].every((k) => typeof p[k] === 'string') || !p.sourceTimes || !Object.values(p.sourceTimes).every((v) => typeof v === 'string')) throw new C.ProviderError('malformed', ID, 'local_response');
-    }
-    return payload;
+    }, ID);
   }
   function mountFloods({ demo = false, showOnMap = null } = {}) {
     const $ = (id) => document.getElementById(id), dialog = $('floodsDialog'), list = $('floodList');

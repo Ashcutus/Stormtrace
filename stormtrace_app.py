@@ -172,6 +172,8 @@ class StormtraceApplication(Gtk.Application):
         _manager: WebKit2.UserContentManager,
         result: WebKit2.JavascriptResult,
     ) -> None:
+        if not self._shows_stormtrace(self.web_view):
+            return
         try:
             action = result.get_js_value().to_string()
         except (AttributeError, GLib.Error):
@@ -357,16 +359,18 @@ class StormtraceApplication(Gtk.Application):
                 break
         return False
 
-    @staticmethod
     def _on_permission_request(
-        _web_view: WebKit2.WebView, request: WebKit2.PermissionRequest
+        self, web_view: WebKit2.WebView, request: WebKit2.PermissionRequest
     ) -> bool:
         allowed_types = (
             WebKit2.GeolocationPermissionRequest,
             WebKit2.NotificationPermissionRequest,
         )
         if isinstance(request, allowed_types):
-            request.allow()
+            if self._shows_stormtrace(web_view):
+                request.allow()
+            else:
+                request.deny()
             return True
         return False
 
@@ -392,20 +396,30 @@ class StormtraceApplication(Gtk.Application):
         if self._same_origin(request_uri):
             return False
 
-        if navigation.get_navigation_type() == WebKit2.NavigationType.LINK_CLICKED:
-            decision.ignore()
+        # This window shows Stormtrace and nothing else. A website link opens in the browser.
+        decision.ignore()
+        if (
+            navigation.get_navigation_type() == WebKit2.NavigationType.LINK_CLICKED
+            and request_uri.lower().startswith(("https://", "http://"))
+        ):
             Gio.AppInfo.launch_default_for_uri(request_uri, None)
-            return True
-        return False
+        return True
+
+    def _shows_stormtrace(self, web_view: WebKit2.WebView | None) -> bool:
+        """The bridge to this window and the permissions belong to Stormtrace's own page."""
+        return web_view is not None and self._same_origin(web_view.get_uri() or "")
 
     def _same_origin(self, candidate: str) -> bool:
         expected = urlparse(self.app_url)
-        actual = urlparse(candidate)
-        return (actual.scheme, actual.hostname, actual.port) == (
-            expected.scheme,
-            expected.hostname,
-            expected.port,
-        )
+        try:
+            actual = urlparse(candidate)
+            return (actual.scheme, actual.hostname, actual.port) == (
+                expected.scheme,
+                expected.hostname,
+                expected.port,
+            )
+        except ValueError:
+            return False
 
 
 def parse_app_url(arguments: list[str]) -> str:

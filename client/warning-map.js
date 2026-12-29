@@ -3,9 +3,7 @@
   const C=globalThis.StormtraceCore,UI=globalThis.StormtraceUI;
   const ID='metoffice-warnings-esri', colours={RED:'#CC0033',AMBER:'#FF9900',YELLOW:'#FFE923'};
   function valid(result) {
-    globalThis.StormtracePublicHazards.validBatch(ID,result);
-    for(const r of result.records)if(!colours[r.domainPayload.badge]||!['Polygon','MultiPolygon'].includes(r.geometry?.type)||![r.observedAt,r.validFrom,r.validTo].every(Number.isFinite)||typeof r.domainPayload.whatToExpect!=='string')throw new C.ProviderError('malformed',ID,'local_response');
-    return result;
+    return C.keepReadable(globalThis.StormtracePublicHazards.validBatch(ID,result),r=>{if(!colours[r.domainPayload.badge]||!['Polygon','MultiPolygon'].includes(r.geometry?.type)||![r.observedAt,r.validFrom,r.validTo].every(Number.isFinite)||typeof r.domainPayload.whatToExpect!=='string')throw new C.ProviderError('malformed',ID,'local_response');},ID);
   }
   // Warning summaries and map areas come from separate Met Office services with no shared ID, so a
   // warning is matched to its area by severity, weather type and the places each lists.
@@ -66,7 +64,7 @@
       for(const [key,size] of Object.entries(SIZES)){const b=UI.text(sizes,'button',size.label,'');b.type='button';b.dataset.popupSize=key;b.title=size.name+' popup';b.setAttribute('aria-label',size.name+' popup');b.setAttribute('aria-pressed',String(key===popupSize));b.addEventListener('click',()=>setPopupSize(key));sizeButtons.add(b);}
       // NSWWS presentation requires UK-local times regardless of the viewer's time preference.
       UI.text(n,'h3',p.headline,'flood-map-title');UI.validity(n,r.validFrom,r.validTo,ctrl.now()).style.setProperty('--warning-colour',colours[p.badge]);UI.text(n,'p',`Issued ${UI.fixedUkDate(r.observedAt)}`,'flood-map-time');
-      section(n,'What to expect',p.whatToExpect,true);
+      if(p.whatToExpect)section(n,'What to expect',p.whatToExpect,true);
       const more=section(n,'Further details',p.body,false);for(const d of p.details)UI.text(more,'p',d);
       UI.text(n,'p',`Met Office Weather Warnings · © Crown copyright ${new Date(r.observedAt).getUTCFullYear()}, Met Office`,'flood-map-attribution');updates.push(UI.popupHealth(n,ctrl.state.health,ctrl.state.cached,UI.fixedUkDate));
       const link=UI.text(n,'a','Read current Met Office warnings ↗','flood-map-link');link.href=p.url;link.target='_blank';link.rel='noopener noreferrer';
@@ -106,7 +104,7 @@
       if(!map)return;
       if(next===signature){focusPending(target,s);return;}
       signature=next;updates=[];features.clear();layer.clearLayers();sizeButtons.clear();
-      for(const r of records){const p=r.domainPayload,geo=globalThis.L.geoJSON(r.geometry,{style:{color:colours[p.badge],fillColor:colours[p.badge],fillOpacity:.4,weight:2}});geo.bindTooltip(p.badge+' · '+p.title,{permanent:true,direction:'center',className:'warning-area-label'});geo.bindPopup(popup(r),UI.popupOptions({className:'hazard-popup flood-map-popup warning-area-popup',autoPanPaddingTopLeft:[56,12],autoPanPaddingBottomRight:[16,24],overControls:false,...sizeOptions()}));geo.on('mouseover',()=>highlight(r.id)).on('mouseout',()=>highlight(null)).on('popupclose',()=>{if(pinned===r.id){pinned=null;highlight(null);}});layer.addLayer(geo);features.set(r.id,geo);}
+      for(const r of records){const p=r.domainPayload,geo=globalThis.L.geoJSON(r.geometry,{style:{color:colours[p.badge],fillColor:colours[p.badge],fillOpacity:.4,weight:2}});const label=document.createElement('span');label.textContent=p.badge+' · '+p.title;geo.bindTooltip(label,{permanent:true,direction:'center',className:'warning-area-label'});geo.bindPopup(popup(r),UI.popupOptions({className:'hazard-popup flood-map-popup warning-area-popup',autoPanPaddingTopLeft:[56,12],autoPanPaddingBottomRight:[16,24],overControls:false,...sizeOptions()}));geo.on('mouseover',()=>highlight(r.id)).on('mouseout',()=>highlight(null)).on('popupclose',()=>{if(pinned===r.id){pinned=null;highlight(null);}});layer.addLayer(geo);features.set(r.id,geo);}
       UI.keyed($('warningMapList'),records,(parent,r)=>{
         const p=r.domainPayload,button=UI.text(parent,'button','','mini-button warning-area-button');button.type='button';button.dataset.warningId=r.id;button.style.setProperty('--warning-colour',colours[p.badge]);
         const badge=UI.text(button,'span',p.badge+' · '+p.title,'warning-area-badge');badge.style.background=colours[p.badge];badge.style.color=p.badge==='RED'?'#fff':'#000';

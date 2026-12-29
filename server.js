@@ -24,6 +24,8 @@ const HOST = process.env.STORMTRACE_HOST || "127.0.0.1";
 const PORT = Number(process.env.STORMTRACE_PORT || 4177);
 const API_KEY = process.env.LIGHTNING_API_KEY || readLocalKey(ROOT);
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
+// One plain name with an optional port, which is all a browser ever sends.
+const HOST_HEADER = /^(\[[\da-f:.]+\]|[^\s:/?#@\\[\]]+)(?::\d{1,5})?$/i;
 const APP_VERSION = JSON.parse(readFileSync(resolve(ROOT, "manifest.json"), "utf8")).version;
 const UPDATE_MANIFEST_URL = process.env.STORMTRACE_UPDATE_MANIFEST_URL
   || "https://raw.githubusercontent.com/Ashcutus/Stormtrace/main/manifest.json";
@@ -52,14 +54,14 @@ export function createStormtraceServer({ hazardProviders = Object.fromEntries(PU
 }
 
 async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup) {
+  // Another website can point its own name at this computer; only this computer's names are answered. The header itself
+  // decides: an address such as //127.0.0.1/ brings a host of its own, which would hide the name that was really used.
+  const { host } = request.headers;
+  if (["127.0.0.1", "localhost", "::1"].includes(HOST) && host !== undefined && !LOOPBACK.includes(HOST_HEADER.exec(host)?.[1].toLowerCase())) return json(response, 403, { error: "Unknown host" });
+  if (!/^\/(?![/\\])/.test(request.url || "/")) return json(response, 400, { error: "Invalid request URL" });
   let url;
-  try {
-    url = new URL(request.url || "/", `http://${request.headers.host || `${HOST}:${PORT}`}`);
-  } catch {
-    return json(response, 400, { error: "Invalid request URL" });
-  }
-  // Another website can point its own name at this computer; only this computer's names are answered.
-  if (["127.0.0.1", "localhost", "::1"].includes(HOST) && !LOOPBACK.includes(url.hostname)) return json(response, 403, { error: "Unknown host" });
+  try { url = new URL(request.url || "/", "http://localhost"); }
+  catch { return json(response, 400, { error: "Invalid request URL" }); }
 
   if (url.pathname === "/api/diagnostics") {
     if (request.method === "POST") {

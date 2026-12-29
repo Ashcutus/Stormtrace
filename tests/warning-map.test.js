@@ -49,7 +49,7 @@ test('warning list entries carry official colours, highlight their map area and 
     geoJSON(geometry, { style }) {
       const label = new Element(); label.rect = { left: 0, right: 120, top: 0, bottom: 24 };
       const area = { geometry, popupOpen: false, getBounds: () => geometry.coordinates[0], openPopup() { this.popupOpen = true; }, style: { ...style }, options: { style }, label, front: 0, events: {}, setStyle(next) { Object.assign(this.style, next); }, bringToFront() { this.front++; }, getTooltip: () => ({ getElement: () => label }),
-        bindTooltip() { return this; }, bindPopup(node, options) { this.popupNode = node; this.popup = { options: { ...options }, fits: 0, fit() { this.fits++; } }; return this; },
+        bindTooltip(content) { this.tooltip = content; return this; }, bindPopup(node, options) { this.popupNode = node; this.popup = { options: { ...options }, fits: 0, fit() { this.fits++; } }; return this; },
         getPopup() { return this.popup; }, on(name, fn) { this.events[name] = fn; return this; } };
       areas.push(area); return area;
     },
@@ -65,6 +65,8 @@ test('warning list entries carry official colours, highlight their map area and 
   assert.equal(badge.textContent, 'RED · WIND');
   assert.deepEqual([badge.style.background, badge.style.color], ['#CC0033', '#fff']);
   assert.equal(buttons[1].children[1].textContent, 'Kent');
+  // Leaflet takes a string as page code, so a label is an element that holds the text.
+  assert.deepEqual(areas.map((area) => [area.tooltip.tag, area.tooltip.textContent]), [['span', 'YELLOW · WIND'], ['span', 'RED · WIND']]);
 
   const [yellow, red] = areas;
   // One scroll area: collapsible sections instead of a scroll box, with the remembered size.

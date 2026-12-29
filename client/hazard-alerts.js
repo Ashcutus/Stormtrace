@@ -91,7 +91,7 @@
       // Small batches bound upstream requests. In a widespread flood the rest follow a minute later.
       for (let i = 0; i < wanted.length && current(); i += 3) {
         await Promise.all(wanted.slice(i, i + 3).map(async (id) => {
-          try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); areas.set(id, (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean)); areaTries.delete(id); }
+          try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); const outline = (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean); if (!outline.length) throw new Error('no outline'); areas.set(id, outline); areaTries.delete(id); }
           catch { areaTries.set(id, (areaTries.get(id) || 0) + 1); }
         }));
         if (current() && state.status.flood) { state.status.flood.unchecked = missing().length; publish(); }
@@ -105,9 +105,10 @@
       const source = async (kind, load, then) => {
         if (!settings[KINDS[kind]]) return;
         try {
-          const records = await load();
+          const { records, components } = await load();
           if (!current()) return;
-          held[kind] = records; state.status[kind] = { checkedAt: now(), count: 0, error: false };
+          // Entries that could not be read might be about this place, so they are said instead of passed over.
+          held[kind] = records; state.status[kind] = { checkedAt: now(), count: 0, error: false, unreadable: (components || []).reduce((sum, part) => sum + (part.unreadable || 0), 0) };
         } catch {
           if (!current()) return;
           state.status[kind] = { ...(state.status[kind] || {}), error: true, failedAt: now() };
@@ -116,9 +117,9 @@
         if (!state.status[kind]?.error) await then?.(held[kind]);
       };
       await Promise.all([
-        source('warning', async () => globalThis.StormtraceWarningMap.valid(await json('/api/hazards?source=metoffice-warnings-esri')).records),
-        source('flood', async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')).records, (records) => records && floodAreas(records, current)),
-        source('earthquake', async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes')).records),
+        source('warning', async () => globalThis.StormtraceWarningMap.valid(await json('/api/hazards?source=metoffice-warnings-esri'))),
+        source('flood', async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')), (records) => records && floodAreas(records, current)),
+        source('earthquake', async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes'))),
       ]);
       if (!current()) return state;
       clearTimeout(soon); soon = state.status.flood?.unchecked && timer ? setTimeout(check, 60 * 1000) : null;

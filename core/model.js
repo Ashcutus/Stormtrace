@@ -55,6 +55,31 @@
     }
     emit(context) { try { this.log({ provider: this.source.id, ...context }); } catch { /* diagnostics must not break retrieval */ } }
   }
+  /**
+   * Reads every row. A few that cannot be read are left out and counted, so that one odd entry does not hide the others.
+   * When many fail, the source itself has changed and that is an error. providers/entries.py does the same in Python.
+   */
+  function readEach(rows, read, provider, operation = "normalize") {
+    const records = [];
+    let unreadable = 0;
+    for (const row of rows) {
+      try { const record = read(row); if (record) records.push(record); }
+      catch { unreadable += 1; }
+    }
+    if (unreadable > Math.max(3, Math.floor(rows.length / 20)) || (unreadable && unreadable === rows.length)) throw new ProviderError("malformed", provider, operation);
+    return { records, unreadable };
+  }
+  /** How a result says that entries were left out; nothing when all were read. */
+  const leftOut = (unreadable, fetchedAt) => unreadable ? { components: [{ id: "entries", lastSuccessfulFetch: fetchedAt, unreadable, error: { code: "malformed", status: null } }] } : {};
+  /** The same for a batch that is ready for use, in place: `check` throws for a record that cannot be used. */
+  function keepReadable(batch, check, provider, fetchedAt = Date.now()) {
+    const seen = new Set();
+    const { records, unreadable } = readEach(batch.records, (record) => { check(record); if (seen.has(record.id)) throw new TypeError("Repeated ID"); seen.add(record.id); return record; }, provider, "local_response");
+    if (batch.observations?.length) batch.observations = readEach(batch.observations, (record) => { check(record); return record; }, provider, "local_response").records;
+    if (!unreadable) return batch;
+    const others = (batch.components || []).filter((part) => part.id !== "entries"), before = batch.components?.find((part) => part.id === "entries")?.unreadable || 0;
+    return Object.assign(batch, { records, components: [...others, ...leftOut(before + unreadable, fetchedAt).components] });
+  }
   function provenance(source, { fetchedAt, upstreamId = null, observedAt = null, updatedAt = null, transformations = [] }) {
     if (!Number.isFinite(fetchedAt)) throw new TypeError("A fetch timestamp is required");
     for (const value of [observedAt, updatedAt]) if (value != null && !Number.isFinite(value)) throw new TypeError("Invalid provenance timestamp");
@@ -73,5 +98,5 @@
     const source = C.getSource(origin.provider);
     return freshness({ ...health(source.expectedUpdateInterval), lastSuccessfulFetch: origin.fetchedAt, sourceDataTimestamp: origin.updatedAt ?? origin.observedAt, available: true }, now);
   }
-  Object.assign(C, { provenanceFreshness, ProviderError, providerError, httpError, health, freshness, ProviderRunner, provenance, event });
+  Object.assign(C, { readEach, leftOut, keepReadable, provenanceFreshness, ProviderError, providerError, httpError, health, freshness, ProviderRunner, provenance, event });
 })();

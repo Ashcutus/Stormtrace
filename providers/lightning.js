@@ -36,7 +36,7 @@
       return this.runner.run("history", async () => {
         if (!this.apiKey) throw new C.ProviderError("configuration", this.id, "history");
         const window = Math.min(1440, Math.max(1, Number.isFinite(Number(minutes)) ? Number(minutes) : 1));
-        const response = await this.fetch(`https://api.lightningapi.dev/v1/flashes?since_minutes=${window}&limit=20000`, { headers: { "X-API-Key": this.apiKey, Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+        const response = await this.fetch(`https://api.lightningapi.dev/v1/flashes?since_minutes=${window}&limit=20000`, { headers: { "X-API-Key": this.apiKey, Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
         if (!response.ok) throw C.httpError(response.status, this.id, "history", response.headers?.get("retry-after"));
         let payload; try { payload = await response.json(); } catch { throw new C.ProviderError("parse", this.id, "history"); }
         if (!Array.isArray(payload?.flashes)) throw new C.ProviderError("malformed", this.id, "history");

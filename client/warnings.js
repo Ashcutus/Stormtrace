@@ -32,8 +32,9 @@
       try {
         const snapshot = await this.snapshotStorage?.get("latest");
         if (snapshot) {
-          this.validate({ ...snapshot, observations: [] });
-          Object.assign(this.state, { records: snapshot.records, health: snapshot.health, configured: snapshot.configured, components: snapshot.components || [], cached: true });
+          const kept = { ...snapshot, observations: [] };
+          this.validate(kept);
+          Object.assign(this.state, { records: kept.records, health: kept.health, configured: kept.configured, components: kept.components || [], cached: true });
           this.changed();
         }
       } catch { this.storageFailure(); }
