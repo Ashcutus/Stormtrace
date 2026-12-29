@@ -142,7 +142,7 @@
       "meteoalarm-warnings": ["meteoalarm.org", "www.meteoalarm.org"] };
     const malformed = () => new C.ProviderError("malformed", id, "local_response");
     if (result?.configured !== true || !result.health || !Array.isArray(result.records) ||
-        !Array.isArray(result.observations) || result.records.length > (source.id === "meteoalarm-warnings" ? 3000 : 2000)) throw malformed();
+        !Array.isArray(result.observations) || result.records.length > 5000) throw malformed();
     return C.keepReadable(result, (record) => {
       C.event(record);
       const p = record.domainPayload, url = new URL(p.url);

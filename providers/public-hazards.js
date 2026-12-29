@@ -2,7 +2,7 @@ import C from '../core/index.js';
 export const PUBLIC_HAZARD_IDS = ['nhc', 'usgs-volcano', 'gvp', 'noaa-tsunami', 'swpc', 'metoffice-warnings-rss', 'metoffice-warnings-esri', 'nws-warnings', 'eccc-warnings', ...C.meteoalarmIds];
 const clone = (v) => JSON.parse(JSON.stringify(v));
 export function validateHazards(id, result, fetchedAt = Date.now()) {
-  const limit = id?.startsWith?.('meteoalarm-') ? 3000 : 2000;
+  const limit = C.WARNING_REGIONS.some((region) => region.id === id && region.group !== 'uk') ? 5000 : 2000;
   const malformed = () => new C.ProviderError('malformed', id, 'local_response');
   if (!PUBLIC_HAZARD_IDS.includes(id) || !Array.isArray(result?.records) || !Array.isArray(result?.observations) || result.records.length > limit || result.observations.length > limit) throw malformed();
   const source = C.getSource(id), world = C.WARNING_REGIONS.some(r => r.id === id && r.group !== 'uk');

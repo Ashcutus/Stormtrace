@@ -14,12 +14,12 @@ const json = name => JSON.parse(fixture(name + '.json'));
 const python = (script, input = {}) => JSON.parse(execFileSync('python3', ['-c', script], {
   input: JSON.stringify(input), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']
 }));
-const normalize = (id, raw) => python(`
+const normalize = (id, raw, known = null) => python(`
 import json,sys
 from providers.public_hazards import normalize
 v=json.load(sys.stdin)
-print(json.dumps(normalize(v['id'],v['raw'],v['now'])))
-`, { id, raw, now });
+print(json.dumps(normalize(v['id'],v['raw'],v['now'],v['known'])))
+`, { id, raw, now, known });
 
 test('country outlines route saved coordinates and include neighbouring sources', () => {
   const places = [
@@ -67,7 +67,7 @@ test('NWS joins all areas by CAP ID and still lists warnings with no match', () 
   assert.equal(r.domainPayload.body, alerts.features[1].properties.description);
   assert.equal(r.domainPayload.instruction, alerts.features[1].properties.instruction);
   assert.equal(r.domainPayload.major, true);
-  // Without an area in the other feed the alert's own is used, if it has one.
+  // The alert's own outline is the exact one, whether the other feed has it or not.
   assert.deepEqual(result.records.find(r => r.id === removed).geometry.coordinates, [alerts.features[0].geometry.coordinates]);
   const bald = structuredClone(alerts); bald.features[0].geometry = null;
   assert.equal(normalize('nws-warnings', [bald, areas]).records.find(r => r.id === removed).geometry, null);
@@ -79,7 +79,37 @@ test('NWS joins all areas by CAP ID and still lists warnings with no match', () 
   assert.ok(link(alerts).includes('https://forecast.weather.gov/wwamap/wwatxtget.php?cwa=LWX&wwa=flood+warning'));
   const bare = structuredClone(alerts); for (const f of bare.features) f.properties.parameters = { AWIPSidentifier: ['FLW<b>'] };
   assert.ok(link(bare).every((url) => /^https:\/\/www\.weather\.gov\//.test(url)));
-  assert.throws(() => normalize('nws-warnings', [alerts, { ...areas, exceededTransferLimit: true }]));
+  const both = json('nws-areas'), own = [[[[-75, 40], [-74, 40], [-74, 41], [-75, 40]]]], exact = structuredClone(alerts); exact.features[1].geometry = { type: 'Polygon', coordinates: own[0] };
+  assert.deepEqual(normalize('nws-warnings', [exact, both]).records.find((r) => r.id === id).geometry.coordinates, own);
+  exact.features[1].geometry = { type: 'Point', coordinates: [1, 2] }; assert.deepEqual(normalize('nws-warnings', [exact, both]).records.find((r) => r.id === id).geometry, r.geometry, 'an odd outline does not lose the good one');
+});
+
+test('US warnings stay when their areas are missing, and keep the outline they had', () => {
+  const alerts = json('nws-alerts'), areas = json('nws-areas'), whole = normalize('nws-warnings', [alerts, areas]), known = Object.fromEntries(whole.records.filter((r) => r.geometry).map((r) => [r.id, r.geometry]));
+  assert.equal(whole.partial, undefined); assert.equal(whole.components, undefined);
+  const drawn = (result) => Object.fromEntries(result.records.filter((r) => r.geometry).map((r) => [r.id, r.geometry])), nothing = { type: 'FeatureCollection', features: [] };
+  const joined = alerts.features.filter((f) => !f.geometry && known[f.properties.id]).map((f) => f.properties.id); assert.ok(joined.length > 1);
+  // It failed, it said "no areas" while it was being filled, there was more than could be read, or it has changed.
+  for (const [name, answer] of Object.entries({ failed: null, empty: nothing, unfinished: { ...areas, features: areas.features.slice(0, 1), exceededTransferLimit: true }, changed: { error: 'x' } })) {
+    const first = normalize('nws-warnings', [alerts, answer]), again = normalize('nws-warnings', [alerts, answer], known); validateHazards('nws-warnings', first); validateHazards('nws-warnings', again);
+    assert.equal(first.records.length, whole.records.length, name); assert.ok(first.records.find((r) => r.id === alerts.features[0].properties.id).geometry, 'its own outline is enough');
+    assert.equal(first.partial, true); assert.deepEqual(first.components, [{ id: 'alerts', lastSuccessfulFetch: now, error: null }, { id: 'areas', lastSuccessfulFetch: null, error: { code: 'upstream', status: null }, retryAt: now + 60000 }]);
+    assert.ok(Object.keys(drawn(first)).length < Object.keys(known).length, name); assert.deepEqual(drawn(again), known, name);
+  }
+  const fewer = normalize('nws-warnings', [alerts, { ...areas, features: areas.features.filter((f, i) => i % 2) }], known); assert.deepEqual(drawn(fewer), known, 'half filled, without a word about it');
+  assert.equal(normalize('nws-warnings', [{ ...alerts, features: [] }, nothing]).partial, undefined, 'no warnings need no areas');
+});
+
+test('the published colour decides, whatever severity a country gives it', () => {
+  const read = (country, change = (text) => text) => normalize(`meteoalarm-${country}`, change(fixture(`meteoalarm-${country}.atom`))).records.map((r) => [r.domainPayload.headline.split(' ')[0].toUpperCase(), r.domainPayload.badge, r.domainPayload.major, r.displayPriority]);
+  for (const country of ['germany', 'israel', 'france']) for (const [said, badge, major, priority] of read(country)) {
+    if (['RED', 'ORANGE', 'YELLOW'].includes(said)) assert.equal(badge, said, country);
+    assert.equal(major, badge !== 'YELLOW'); assert.equal(priority, { RED: 'urgent', ORANGE: 'high', YELLOW: 'normal' }[badge]);
+  }
+  assert.deepEqual([...new Set(read('germany').map(([, badge]) => badge))].sort(), ['ORANGE', 'RED', 'YELLOW']); assert.deepEqual(read('israel').map(([, badge]) => badge).sort(), ['ORANGE', 'YELLOW']);
+  // Without a colour in the title the severity has to do; green is no warning.
+  const bare = (word) => (text) => text.replace(/(<title[^>]*>)(Red|Orange|Yellow) /g, `$1${word}`);
+  assert.deepEqual([...new Set(read('germany', bare('')).map(([, badge]) => badge))].sort(), ['ORANGE', 'YELLOW']); assert.equal(read('germany', bare('Green ')).length, 0);
 });
 
 test('Canada rejects incomplete results and preserves current English regional alerts', () => {
@@ -145,9 +175,22 @@ def opener(request, timeout):
   assert request.get_header('Accept-encoding')=='gzip' and '*/*' in request.get_header('Accept'), 'MeteoAlarm refuses a list of types without */*'
   return Response(v[request.full_url].encode())
 v[SHAPES_URL]=json.dumps(v['areas']);v[ALIASES_URL]=v['aliases']
-urls=URLS['nws-warnings'];v[urls[0]]=json.dumps(v['alerts']);v[urls[1]]=json.dumps(v['zones'])
+urls=URLS['nws-warnings'];v['alerts_raw']=v['alerts'];v[urls[0]]=json.dumps(v['alerts']);v[urls[1]]=json.dumps(v['zones'])
 p=PublicHazardProvider('nws-warnings',opener,lambda:v['now'])
-assert p.current()['records'] and (urls[1],25) in calls
+assert p.current()['records'] and any(url==urls[1] and 24<t<=25 for url,t in calls)
+# The areas come in pages; one that is missing leaves the rest, and is asked for again after a minute.
+rows=v['zones']['features'];half=len(rows)//2;at=[v['now']];lost=[]
+def pages(request, timeout):
+ url=request.full_url
+ if url==urls[0]:return Response(json.dumps(v['alerts_raw']).encode())
+ calls.append((url,timeout));start=int(url.partition('&resultOffset=')[2] or 0)
+ if start and lost:raise OSError('offline')
+ return Response(json.dumps({'type':'FeatureCollection','features':rows[start:start+half],**({'properties':{'exceededTransferLimit':True}} if start+half<len(rows) else {})}).encode())
+whole=p.current()['records'];p=PublicHazardProvider('nws-warnings',pages,lambda:at[0])
+assert [r['geometry'] for r in p.current()['records']]==[r['geometry'] for r in whole] and not p.current().get('partial')
+p=PublicHazardProvider('nws-warnings',pages,lambda:at[0]);lost.append(1);first=p.current();count=len(calls)
+assert first['partial'] and len(first['records'])==len(whole) and first['health']['available'];at[0]+=59000;p.current();assert len(calls)==count
+lost.clear();at[0]+=2000;assert not p.current().get('partial') and len(calls)>count
 try:
  download(lambda *a,**k:Response(b'x'*101),urls[0],100)
  assert False

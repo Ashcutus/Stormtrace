@@ -358,7 +358,7 @@ ALIASES_URL = SHAPES_BASE + 'MeteoAlarm_Geocodes-Aliases_2026_11_13.csv'
 URLS.update({
     'nws-warnings': ['https://api.weather.gov/alerts/active?status=actual&message_type=alert,update',
                      'https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer/1/query?where=1%3D1&outFields=prod_type,phenom,sig,wfo,url,issuance,onset,ends,expiration,cap_id&f=geojson&maxAllowableOffset=0.03&geometryPrecision=2'],
-    'eccc-warnings': ['https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=1000'],
+    'eccc-warnings': ['https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=5000'],
     **{id: ['https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-' + id.removeprefix('meteoalarm-')]
        for id in WORLD_WARNING_IDS if id.startswith('meteoalarm-')},
 })
@@ -367,8 +367,7 @@ URLS.update({
 def features(raw, limit):
     require(raw.get('type') == 'FeatureCollection' and isinstance(raw.get('features'), list))
     rows = raw['features']
-    require(len(rows) <= limit and not raw.get('exceededTransferLimit')
-            and not (raw.get('properties') or {}).get('exceededTransferLimit'))
+    require(len(rows) <= limit and not exceeded(raw))
     return rows
 
 
@@ -411,8 +410,15 @@ def warning(provider, id, fetched, issued, start, end, *, title, badge, area, ur
     return event(provider, id, p, fetched, issued, None, start, end, geometry, severity, authority)
 
 
-def normalize_nws(raw, fetched):
+def exceeded(raw):
+    return bool(raw.get('exceededTransferLimit') or (raw.get('properties') or {}).get('exceededTransferLimit'))
+
+
+def normalize_nws(raw, fetched, known=None):
+    """Alerts, and their areas from a second service. That one can fail, and while it is being filled it answers with a few
+    areas or none, as if all were well. An alert never changes, so it keeps the outline that `known` has for it."""
     alerts, areas = raw
+    warnings = features(alerts, 5000)
     joined = {}
     def read_area(row):
         p = row['properties']
@@ -422,7 +428,12 @@ def normalize_nws(raw, fetched):
             group['shapes'].extend(polygons(row.get('geometry')))
         except (HazardError, KeyError, TypeError, AttributeError):
             group['missing'] = True
-    lost = read_each(features(areas, 5000), read_area, HazardError)
+    rows = areas.get('features') if isinstance(areas, dict) else None
+    complete, lost = isinstance(rows, list) and not exceeded(areas) and bool(rows or not warnings), 0
+    try:
+        lost = read_each(rows if isinstance(rows, list) else [], read_area, HazardError)
+    except HazardError:
+        complete = False
     records = []
     def read(row):
         p = row['properties']
@@ -442,27 +453,52 @@ def normalize_nws(raw, fetched):
         # The office's own page for this type of warning. The alert's address in the feed is data, not a page to read.
         office = re.fullmatch(r'[A-Z0-9]{3}([A-Z]{3})', str((parameters.get('AWIPSidentifier') or [''])[0]))
         link = 'https://forecast.weather.gov/wwamap/wwatxtget.php?' + urlencode({'cwa': office[1], 'wwa': title.strip().lower()}) if office else SOURCES['nws-warnings']['homepage']
-        # Some alerts bring an area of their own that the other feed does not have yet.
-        geometry = multi(group['shapes'] or polygons(row.get('geometry')))
+        # The alert's own outline is the exact one: the other service rounds the edges off, and has some alerts later.
+        try:
+            own = polygons(row.get('geometry'))
+        except (HazardError, KeyError, TypeError, AttributeError):
+            own = []
+        geometry, before = multi(own or group['shapes']), (known or {}).get(id)
+        kept = not own and before is not None and len(before['coordinates']) > len(group['shapes'])
+        if kept:
+            geometry = before
         r = warning('nws-warnings', id, fetched, issued, instant(p.get('onset') or p.get('effective')) or issued,
                     instant(p.get('ends') or p['expires']), title=title, badge=badge, area=wording(p['areaDesc']),
                     url=link, severity=native, authority=string(p.get('senderName') or '') or None,
                     headline=wording(p.get('headline')), body=wording(p.get('description')),
                     instruction=wording(p.get('instruction')), geometry=geometry,
-                    geometryNote='Some warning areas are unavailable on the map.' if geometry and group['missing'] else '',
+                    geometryNote='Some warning areas are unavailable on the map.' if geometry and group['missing'] and not own and not kept else '',
                     major=bool(suffix and suffix[1].lower() == 'warning' and native['severity'] in ('Extreme', 'Severe')),
                     **({'tracking': tracking[1]} if tracking else {}))
         r['displayPriority'] = {'Extreme':'urgent','Severe':'high','Moderate':'normal','Minor':'low'}.get(native['severity'], 'normal')
         r['provenance'].update(sourceUrl=URLS['nws-warnings'][0], areaSourceUrl=URLS['nws-warnings'][1],
                                sourceTimes={k: p.get(k) for k in ('sent', 'effective', 'onset', 'ends', 'expires')},
-                               transformations=['nws-cap-id-area-join'] if group['shapes'] else [])
+                               transformations=['outline-from-an-earlier-answer'] if kept else ['nws-cap-id-area-join'] if group['shapes'] and not own else [])
         records.append(r)
-    unreadable = read_each(features(alerts, 2000), read, HazardError)
-    return unique(records), unreadable + lost
+    unreadable = read_each(warnings, read, HazardError)
+    return unique(records, limit=5000), unreadable + lost, complete
+
+
+def nws_areas(opener, url):
+    """All pages of the area service, or what arrived of them, marked as not everything."""
+    rows, deadline = [], time.monotonic() + 25
+    for _page in range(5):
+        try:
+            raw = json.loads(download(opener, url + (f'&resultOffset={len(rows)}' if rows else ''), 12_000_000, max(1, deadline - time.monotonic())))
+            part = raw['features']
+            require(isinstance(part, list))
+        except (HazardError, HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
+            break
+        rows.extend(part)
+        if not exceeded(raw):
+            return dict(type='FeatureCollection', features=rows)
+        if not part:
+            break
+    return dict(type='FeatureCollection', features=rows, exceededTransferLimit=True) if rows else None
 
 
 def normalize_eccc(raw, fetched):
-    rows = features(raw, 1000)
+    rows = features(raw, 5000)
     matched = raw.get('numberMatched')
     require(type(matched) is int and matched == len(rows) and raw.get('numberReturned', len(rows)) == len(rows))
     records = []
@@ -490,14 +526,14 @@ def normalize_eccc(raw, fetched):
                                                                  'event_end_datetime', 'expiration_datetime')})
         records.append(r)
     unreadable = read_each(rows, read, HazardError)
-    return unique(records), unreadable
+    return unique(records, limit=5000), unreadable
 
 
 def meteo_feed(raw):
-    root = xml(raw, limit=8_000_000, nodes=100_000)
+    root = xml(raw, limit=24_000_000, nodes=400_000)
     require(root.tag == ATOM + 'feed')
     entries = root.findall(ATOM + 'entry')
-    require(len(entries) <= 3000)
+    require(len(entries) <= 10000)
     return entries
 
 
@@ -524,8 +560,10 @@ def normalize_meteo(provider, raw, fetched, shapes=None):
     def read(entry):
         field = lambda name: text(entry, name, CAP)
         severity = field('severity')
-        badge = {'Moderate':'YELLOW','Severe':'ORANGE','Extreme':'RED'}.get(severity)
-        if severity == 'Minor' or field('status') and field('status') != 'Actual' or field('message_type') == 'Cancel':
+        # The colour in the title is the warning. Germany and Israel mark the severity lower than the colour they publish.
+        named = re.match(r'\s*(Red|Orange|Yellow|Green)\b', text(entry, 'title', ATOM), re.I)
+        badge = named[1].upper() if named else {'Minor':'GREEN','Moderate':'YELLOW','Severe':'ORANGE','Extreme':'RED'}.get(severity)
+        if badge == 'GREEN' or field('status') and field('status') != 'Actual' or field('message_type') == 'Cancel':
             return
         require(badge)
         title = field('event')
@@ -537,7 +575,7 @@ def normalize_meteo(provider, raw, fetched, shapes=None):
         upstream = field('identifier')
         entry_id = text(entry, 'id', ATOM)
         require(upstream or entry_id)
-        key = (title, severity, start, end)
+        key = (title, badge, start, end)
         # Nothing is added to the group until the whole entry has been read.
         shape, missing = [], False
         area = field('areaDesc')
@@ -546,7 +584,7 @@ def normalize_meteo(provider, raw, fetched, shapes=None):
         url = official_link(link, ('meteoalarm.org','www.meteoalarm.org'), SOURCES[METEOALARM]['homepage'])
         item = dict(id=upstream or entry_id, entryId=entry_id or None, issued=issued,
                                    updated=instant(text(entry,'updated',ATOM)), authority=field('senderName') or None,
-                                   certainty=field('certainty') or None, urgency=field('urgency') or None,
+                                   severity=severity or None, certainty=field('certainty') or None, urgency=field('urgency') or None,
                                    body=wording(entry.findtext(CAP+'description')), instruction=wording(entry.findtext(CAP+'instruction')),
                                    headline=wording(entry.findtext(CAP+'headline') or entry.findtext(ATOM+'title')), area=area, url=url)
         explicit = entry.findall(CAP+'polygon')
@@ -572,27 +610,26 @@ def normalize_meteo(provider, raw, fetched, shapes=None):
             group['areas'][area] = None
     unreadable = read_each(meteo_feed(raw), read, HazardError)
     records = []
-    for (title, severity, start, end), group in groups.items():
+    for (title, badge, start, end), group in groups.items():
         items = sorted(group['items'], key=lambda i: (-i['issued'], i['id'], i['entryId'] or ''))
         item = items[0]
-        badge = {'Moderate':'YELLOW','Severe':'ORANGE','Extreme':'RED'}[severity]
-        id = provider + ':' + hashlib.sha256(json.dumps([title,severity,start,end]).encode()).hexdigest()
+        id = provider + ':' + hashlib.sha256(json.dumps([title,badge,start,end]).encode()).hexdigest()
         geometry = multi(distinct_polygons(group['polygons']))
         bulletins = list({(i['area'],i['issued'],i['body'],i['instruction']): dict(area=i['area'],issuedAt=i['issued'],body=i['body'],instruction=i['instruction'])
                           for i in items if i['body'] or i['instruction']}.values())
         authorities = list(dict.fromkeys(i['authority'] for i in items if i['authority']))
         r = warning(METEOALARM,id,fetched,item['issued'],start,end,title=title,badge=badge,
-                    area=', '.join(group['areas']),url=item['url'],severity=dict(severity=severity,
+                    area=', '.join(group['areas']),url=item['url'],severity=dict(severity=item['severity'],
                     certainty=item['certainty'],urgency=item['urgency']),authority=', '.join(authorities) or None,
                     headline=item['headline'] if len(items)==1 else title,body=item['body'],instruction=item['instruction'],
                     geometry=geometry,major=badge in ('RED','ORANGE'),bulletins=bulletins,
                     geometryNote='Some warning areas are unavailable on the map.' if group['missing'] else '')
         r['displayPriority'] = {'RED':'urgent','ORANGE':'high','YELLOW':'normal'}[badge]
         r['provenance'].update(sourceUrl=URLS[provider][0], upstreamId=item['id'],
-                               upstreamEntries=[{k:i[k] for k in ('id','entryId','issued','updated','authority','certainty','urgency')} for i in items],
-                               transformations=['meteoalarm-group-by-event-severity-onset-expiry','cap-or-geocode-areas'])
+                               upstreamEntries=[{k:i[k] for k in ('id','entryId','issued','updated','authority','severity','certainty','urgency')} for i in items],
+                               transformations=['meteoalarm-colour-from-title','meteoalarm-group-by-event-colour-onset-expiry','cap-or-geocode-areas'])
         records.append(r)
-    return unique(records, limit=3000), unreadable
+    return unique(records, limit=5000), unreadable
 
 
 def distinct_polygons(coords):
@@ -645,7 +682,8 @@ def normalize(provider, raw, fetched, shapes=None):
         if provider not in PUBLIC_HAZARD_IDS:
             raise HazardError('configuration', provider)
         if provider == 'nws-warnings':
-            records = normalize_nws(raw, fetched)
+            records, *rest = normalize_nws(raw, fetched, shapes)
+            records, complete = (records, rest[0]), rest[1]
         elif provider == 'eccc-warnings':
             records = normalize_eccc(raw, fetched)
         elif provider in WORLD_WARNING_IDS:
@@ -654,8 +692,15 @@ def normalize(provider, raw, fetched, shapes=None):
             records = NORMALIZERS[provider](raw, fetched)
         records, unreadable = records if isinstance(records, tuple) else (records, 0)
         if provider in WORLD_WARNING_IDS:
-            return dict(records=records, observations=[], sourceDataTimestamp=max(
+            result = dict(records=records, observations=[], sourceDataTimestamp=max(
                 (r['observedAt'] for r in records), default=None), **left_out(unreadable, fetched))
+            if provider == 'nws-warnings' and not complete:
+                # The warnings are here, some of their areas are not: said, and asked for again soon.
+                result.update(partial=True, components=[
+                    dict(id='alerts', lastSuccessfulFetch=fetched, error=None),
+                    dict(id='areas', lastSuccessfulFetch=None, error=dict(code='upstream', status=None), retryAt=fetched + 60000),
+                    *result.get('components', [])])
+            return result
         timestamps=[r['updatedAt'] for r in records if r['updatedAt'] is not None]
         return dict(records=records,observations=[r for r in records if r['domainPayload']['mode'] not in ('measurement','forecast')],sourceDataTimestamp=next((r['updatedAt'] for r in records if r['id']=='scales:0'),None) if provider=='swpc' else max(timestamps) if timestamps else None,**left_out(unreadable,fetched))
     except HazardError as error:
@@ -757,7 +802,7 @@ class PublicHazardProvider:
         self.id,self.source,self.clock=provider,SOURCES[source_id],clock
         self.schedule_shapes = schedule_shapes
         self.opener=opener or build_opener(NoRedirect()).open
-        self.components={};self.lock=threading.Lock();self.last_result=None;self.retry_at=0;self.last_error=None
+        self.components={};self.lock=threading.Lock();self.last_result=None;self.previous={};self.retry_at=0;self.last_error=None
         self.health=dict(lastAttemptedFetch=None,lastSuccessfulFetch=None,sourceDataTimestamp=None,expectedUpdateInterval=self.source['expectedUpdateInterval'],lastError=None,consecutiveFailures=0,available=False,freshnessBasis='source' if provider=='swpc' else 'fetch')
     def freshness(self):
         h=self.health
@@ -767,6 +812,7 @@ class PublicHazardProvider:
         age=self.clock()-basis;interval=h['expectedUpdateInterval']
         return 'stale' if age>interval*3 else 'delayed' if age>interval*1.5 else 'fresh'
     def restore_components(self, previous):
+        self.previous=previous
         for c in previous.get('components',[]):
             self.components[c['id']]={**c,'records':[r for r in previous.get('records',[]) if r['domainPayload'].get('capability')==c['id']]}
     def parts(self):
@@ -803,10 +849,11 @@ class PublicHazardProvider:
         if self.id == 'nws-warnings':
             with ThreadPoolExecutor(max_workers=2) as pool:
                 alerts = pool.submit(download, self.opener, urls[0], 12_000_000, 15)
-                areas = pool.submit(download, self.opener, urls[1], 12_000_000, 25)
-                return normalize(self.id, [json.loads(alerts.result()), json.loads(areas.result())], self.clock())
+                areas = pool.submit(nws_areas, self.opener, urls[1])
+                known = {r['id']: r['geometry'] for r in (self.last_result or self.previous).get('records', []) if r.get('geometry')}
+                return normalize(self.id, [json.loads(alerts.result()), areas.result()], self.clock(), known)
         if self.id.startswith('meteoalarm-'):
-            raw = download(self.opener, urls[0], 8_000_000)
+            raw = download(self.opener, urls[0], 24_000_000)
             shapes = None
             if any(meteo_codes(entry) and not entry.findall(CAP+'polygon') for entry in meteo_feed(raw)):
                 shapes = cached_meteo_shapes()
@@ -817,7 +864,7 @@ class PublicHazardProvider:
                         pass
             return normalize(self.id, raw, self.clock(), shapes)
         if self.id == 'eccc-warnings':
-            return normalize(self.id, json.loads(download(self.opener, urls[0], 12_000_000)), self.clock())
+            return normalize(self.id, json.loads(download(self.opener, urls[0], 30_000_000, 25)), self.clock())
         values = []
         for url in urls:
             with self.opener(Request(url,headers={'Accept':'application/json, application/xml, text/xml, application/rss+xml','User-Agent':'Stormtrace weather and hazard viewer'}),timeout=15) as response:
@@ -831,7 +878,7 @@ class PublicHazardProvider:
             if self.id in ('swpc','noaa-tsunami'):return self.parts()
 
             if self.clock()<self.retry_at:raise self.last_error
-            if self.last_result and self.clock()-self.health['lastSuccessfulFetch']<self.source['expectedUpdateInterval']:
+            if self.last_result and self.clock()-self.health['lastSuccessfulFetch']<(60000 if self.last_result.get('partial') else self.source['expectedUpdateInterval']):
                 return json.loads(json.dumps({**self.last_result,'health':{**self.health,'freshness':self.freshness()}}))
             self.health['lastAttemptedFetch']=self.clock()
             try:
