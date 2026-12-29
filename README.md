@@ -26,7 +26,7 @@ Your location stays on your computer. There's no account, no cloud service, and 
 
 ### ⚡ Follow lightning as it happens
 
-Lightning comes from NOAA and EUMETSAT weather satellites, which see it from above, inside clouds as well as to the ground. In the Americas, new flashes appear in under a minute with a bright burst and spreading rings. Each dot is a small storm area: the more flashes, the larger the dot. Dots are coloured by age in your theme's colours: its yellow for the last five minutes, its accent for the last hour, and a muted shade for older ones. Switch between the live view and the last hour, six hours or 24 hours, and jump straight to the busiest storm with **Focus top**.
+Lightning comes from NOAA and EUMETSAT weather satellites, which see it from above, inside clouds as well as to the ground. In the Americas, new flashes appear in under a minute with a bright burst and spreading rings. Each dot is a small storm area: the more flashes, the larger the dot. Dots are coloured by age in your theme's colours: its yellow for the last five minutes, its accent for the last hour, and a muted shade for older ones. Switch between the live view and the last hour, six hours or 24 hours, and jump straight to the busiest storm with **Show busiest**.
 
 <table>
   <tr>
@@ -41,7 +41,7 @@ Lightning comes from NOAA and EUMETSAT weather satellites, which see it from abo
 
 ### 🔔 Know when it's getting close
 
-Set your location once, choose an alert radius between 5 and 50 miles, and turn on **Desktop alerts**. Stormtrace will let you know when lightning is seen inside that circle, at most once every two minutes. The sidebar keeps a running count and shows how far away the closest lightning was. In Europe, Africa and the Middle East, lightning reaches Stormtrace 5 to 15 minutes after it happens.
+Set your location once, choose an alert radius between 5 and 50 miles, and turn on **Desktop alerts**. Stormtrace will let you know when lightning is seen inside that circle, at most once every two minutes. The sidebar keeps a running count and shows roughly how far away the closest lightning was. If a satellite stops sending data, the sidebar and the status line say so instead of showing a quiet sky. In Europe, Africa and the Middle East, lightning reaches Stormtrace 5 to 15 minutes after it happens.
 
 **Is it coming your way?** Under **Alerts near you**, Stormtrace follows the storms around you from their lightning and says when one is heading for you, roughly when it could arrive, or that it is moving away. Switch on **Rain timing** and it also reads the radar every ten minutes to estimate when rain may start or stop. Both give a range of times, never an exact one, and both are Stormtrace's own estimates, not official forecasts. Many storms form on the spot, so hearing nothing doesn't mean nothing is coming. Tick **Storms heading your way** to get an alert as well. Your location never leaves your computer for any of this.
 
@@ -78,7 +78,7 @@ Turn on **Radar** to see the last three hours of radar for the UK, Europe, the U
 
 ### 🌍 Keep an eye on the wider world
 
-The **Hazards** buttons along the top open each view. A small dot on each button shows how its last check went: cyan for up to date, yellow while checking or showing saved data, red if the source couldn't be reached.
+The **Hazards** buttons along the top open each view. A small square on each button shows how its last check went: cyan for up to date, yellow while checking or showing saved data, red if the source couldn't be reached.
 
 | View | What you'll see | Source |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ The **Hazards** buttons along the top open each view. A small dot on each button
 
 Use **Layers** in the top-left corner of the map to add flood areas or earthquakes to the map itself, and **Show on map** in a list to jump to one event. Every view says where its information comes from, when it last checked, and whether anything is delayed or unavailable.
 
-![A magnitude 5.3 earthquake on the Reykjanes Ridge shown on the map with its details open](docs/screenshots/earthquake-map.png)
+![A magnitude 5.3 earthquake in the South Sandwich Islands region shown on the map with its details open](docs/screenshots/earthquake-map.png)
 
 ### 🎨 Make it yours
 
@@ -119,7 +119,7 @@ Stormtrace follows your Omarchy theme automatically, or you can pick your own co
 
 ![The Appearance panel with Omarchy or custom colours, the Light or dark choice, the palette and map settings](docs/screenshots/appearance-controls.png)
 
-<sub>Screenshots show live data captured on 22 and 23 October 2026.</sub>
+<sub>Screenshots show live data captured between 26 and 29 December 2026; the tropical storms are from October 2026.</sub>
 
 ## Install
 
@@ -197,6 +197,7 @@ Shortcuts pause while a dialog is open or you're typing. On narrow windows, the 
 - Distances and alerts are worked out locally. Your location is never sent to any hazard source.
 - The map downloads tiles from OpenFreeMap or OpenStreetMap, place searches go to OpenStreetMap Nominatim, and automatic location uses your system's location service.
 - Lightning is downloaded straight from NOAA's public archive and EUMETSAT's public map service. They see which satellite files you ask for, never your location.
+- Now and then the local service compares your computer's clock with the time in an answer from the same NOAA archive, so that a wrong clock does not cost you an alert. Nothing is sent along.
 - The lightning archive keeps up to 24 hours: five-minute detail for the last hour or so, then hourly summaries.
 - The local service only listens on `127.0.0.1` and stops when you quit.
 
@@ -254,6 +255,8 @@ systemctl --user status stormtrace-receiver.service
 journalctl --user -u stormtrace-receiver.service
 python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.1"); from gi.repository import Gtk, WebKit2'
 ```
+
+If the last line reports that `WebKit2` is not available, an Omarchy update has removed the web view as unused. Put it back with `omarchy pkg add webkit2gtk-4.1`; installed that way, it stays.
 
 If a crash left the service running, stop it with:
 

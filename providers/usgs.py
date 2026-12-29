@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, build_opener
 from urllib.error import HTTPError, URLError
 from providers.metoffice_warnings import NoRedirect
+from providers.entries import left_out, read_each
 from providers.source_registry import SOURCES
 
 URL = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson'
@@ -40,18 +41,21 @@ def normalize_earthquakes(payload, fetched):
     meta = payload['metadata']
     if not timestamp(meta.get('generated')) or type(meta.get('status')) is not int or meta['status'] != 200 or type(meta.get('count')) is not int or meta['count'] != len(payload['features']): raise EarthquakeError()
     seen, records = set(), []
-    for feature in payload['features']:
+    def read(feature):
         if not isinstance(feature, dict) or feature.get('type') != 'Feature' or not isinstance(feature.get('id'), str) or not re.fullmatch(r'[A-Za-z0-9_-]+', feature['id']) or feature['id'] in seen or not isinstance(feature.get('properties'), dict) or not isinstance(feature['properties'].get('type'), str): raise EarthquakeError()
         seen.add(feature['id'])
         p = feature['properties']
-        if p['type'] != 'earthquake': continue
+        if p['type'] != 'earthquake': return
         if not timestamp(p.get('time')) or not timestamp(p.get('updated')) or p['updated'] < p['time'] or (p.get('mag') is not None and not number(p['mag'])) or not all(isinstance(p.get(k), str) for k in ('status','net','code')) or (p.get('place') is not None and not isinstance(p['place'], str)) or (p.get('magType') is not None and not isinstance(p['magType'], str)) or (p.get('alert') is not None and p['alert'] not in ('green','yellow','orange','red')): raise EarthquakeError()
         g = feature.get('geometry')
-        if not isinstance(g, dict) or g.get('type') != 'Point' or not isinstance(g.get('coordinates'), list) or len(g['coordinates']) != 3 or not all(number(n) for n in g['coordinates']) or abs(g['coordinates'][0]) > 180 or abs(g['coordinates'][1]) > 90: raise EarthquakeError()
+        # An earthquake whose depth is not known yet is still an earthquake.
+        if isinstance(g, dict) and isinstance(g.get('coordinates'), list) and len(g['coordinates']) == 3 and g['coordinates'][2] is None: g = {**g, 'coordinates': g['coordinates'][:2]}
+        if not isinstance(g, dict) or g.get('type') != 'Point' or not isinstance(g.get('coordinates'), list) or len(g['coordinates']) not in (2, 3) or not all(number(n) for n in g['coordinates']) or abs(g['coordinates'][0]) > 180 or abs(g['coordinates'][1]) > 90: raise EarthquakeError()
         url = earthquake_link(p.get('url'))
-        records.append(dict(id=feature['id'], kind='earthquake', provider='usgs', sourceAuthority=SOURCE['authority'], observedAt=p['time'], updatedAt=p['updated'], validFrom=None, validTo=None, geometry=dict(type='Point',coordinates=g['coordinates']), sourceSeverity=dict(magnitude=p.get('mag'),magnitudeType=p.get('magType'),alert=p.get('alert'),status=p['status']), displayPriority='normal', provenance=dict(provider='usgs',sourceAuthority=SOURCE['authority'],sourceUrl=SOURCE['homepage'],upstreamId=feature['id'],fetchedAt=fetched,observedAt=p['time'],updatedAt=p['updated'],transformations=['usgs-summary-v1-normalization']),domainPayload=dict(magnitude=p.get('mag'),magnitudeType=p.get('magType'),depthKm=g['coordinates'][2],status=p['status'],place=p.get('place'),url=url,network=p['net'],sourceCode=p['code'],sourceFields=p)))
+        records.append(dict(id=feature['id'], kind='earthquake', provider='usgs', sourceAuthority=SOURCE['authority'], observedAt=p['time'], updatedAt=p['updated'], validFrom=None, validTo=None, geometry=dict(type='Point',coordinates=g['coordinates']), sourceSeverity=dict(magnitude=p.get('mag'),magnitudeType=p.get('magType'),alert=p.get('alert'),status=p['status']), displayPriority='normal', provenance=dict(provider='usgs',sourceAuthority=SOURCE['authority'],sourceUrl=SOURCE['homepage'],upstreamId=feature['id'],fetchedAt=fetched,observedAt=p['time'],updatedAt=p['updated'],transformations=['usgs-summary-v1-normalization']),domainPayload=dict(magnitude=p.get('mag'),magnitudeType=p.get('magType'),depthKm=g['coordinates'][2] if len(g['coordinates']) == 3 else None,status=p['status'],place=p.get('place'),url=url,network=p['net'],sourceCode=p['code'],sourceFields=p)))
+    unreadable = read_each(payload['features'], read, EarthquakeError)
     # Current records are archived by the client; there are no separate revisions.
-    return dict(records=records, observations=[], sourceDataTimestamp=meta['generated'])
+    return dict(records=records, observations=[], sourceDataTimestamp=meta['generated'], **left_out(unreadable, fetched))
 
 class USGSEarthquakeProvider:
     def __init__(self, opener=None, clock=lambda: int(time.time()*1000)):

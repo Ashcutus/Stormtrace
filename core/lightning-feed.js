@@ -7,13 +7,13 @@
    * at, and that does not watch the saved location, is not downloaded.
    */
   function createLightningFeed({ providers, wanted, onLightning, onStatus = () => {}, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    const feeds = providers.map((provider) => ({ provider, timer: null, busy: false, failures: 0, gaps: 0, loaded: false }));
+    const feeds = providers.map((provider) => ({ provider, timer: null, busy: false, failures: 0, gaps: 0, stopped: false, loaded: false }));
     let running = false;
     const active = () => { const ids = wanted(); return feeds.filter((feed) => ids.has(feed.provider.id)); };
     function report() {
       if (!running) return;
-      const now = active();
-      onStatus({ watching: now.map((feed) => feed.provider.satellite.name), failed: now.filter((feed) => feed.failures).map((feed) => feed.provider.satellite.name), gaps: now.filter((feed) => feed.gaps && !feed.failures).map((feed) => feed.provider.satellite.name), waiting: now.filter((feed) => !feed.loaded && !feed.failures).map((feed) => feed.provider.satellite.name) });
+      const now = active(), names = (which) => now.filter(which).map((feed) => feed.provider.satellite.name);
+      onStatus({ watching: names(() => true), failed: names((feed) => feed.failures), stopped: names((feed) => feed.stopped && !feed.failures), gaps: names((feed) => feed.gaps && !feed.stopped && !feed.failures), waiting: names((feed) => !feed.loaded && !feed.failures) });
     }
     async function check(feed) {
       if (!running || feed.busy) return;
@@ -26,6 +26,7 @@
         if (!running) { feed.provider.restart(); return; }
         if (feed.failures) globalThis.StormtraceDiagnostics?.count("reconnects");
         feed.failures = 0; feed.gaps = result.gaps || 0;
+        feed.stopped = C.satelliteSilent(feed.provider.satellite.id, result.sourceDataTimestamp, feed.provider.now?.() ?? Date.now());
         onLightning({ provider: feed.provider, records: result.records, since: result.since, until: result.sourceDataTimestamp, complete: result.complete, first: !feed.loaded, health: result.health });
         feed.loaded = true;
       } catch {

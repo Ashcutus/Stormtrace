@@ -43,6 +43,7 @@ test('earthquake alerts respect magnitude, radius, unknown magnitude and the pas
   const matches = A.quakeMatches([quake('near', 5.4, -3, 51), quake('small', 4.2, -3, 51), quake('far', 7, 140, 35), quake('unknown', null, -3, 51), quake('old', 6, -3, 51, now - 2 * 86400000)], home, settings, now);
   assert.deepEqual(matches.map((m) => m.id), ['near']);
   assert.match(matches[0].title, /^M 5.4 earthquake \d+ miles away$/);
+  assert.match(matches[0].body, /^USGS: Test place, \d+ \w+,? .*\d\d:\d\d .+\. Preliminary details can change/, 'it can be hours old, so the alert says when it was');
   assert.deepEqual(A.readSettings({ quakeMagnitude: 9, quakeRadiusMiles: -1, warnings: 'yes' }), { warnings: false, floods: false, quakes: false, storms: false, quakeMagnitude: 5, quakeRadiusMiles: 300 });
 });
 
@@ -67,6 +68,22 @@ test('checks notify each source revision once across restarts, keep matches thro
   const before = calls;
   await make({ demo: true }).check(); await make({ getLocation: () => null }).check(); await make({ getSettings: () => ({}) }).check();
   assert.equal(calls, before, 'demo, missing location and disabled alerts make no requests');
+});
+
+test('an earthquake that gets another ID at USGS is announced once', async () => {
+  const time = now - 3600000, delivered = [], stored = {};
+  const quake = (id, ids) => ({ id, provider: 'usgs', kind: 'earthquake', sourceAuthority: 'USGS', observedAt: time, updatedAt: time, geometry: { type: 'Point', coordinates: [-3, 51, 10] }, sourceSeverity: null, displayPriority: 'normal',
+    provenance: { provider: 'usgs', sourceAuthority: 'USGS', upstreamId: id, fetchedAt: now, observedAt: time, updatedAt: time, transformations: [] },
+    domainPayload: { magnitude: 5.4, magnitudeType: 'mb', depthKm: 10, status: 'reviewed', place: 'Test place', url: `https://earthquake.usgs.gov/earthquakes/eventpage/${id}`, network: 'us', sourceCode: '1', sourceFields: { ids } } });
+  let records = [];
+  const alerts = () => A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ quakes: true }), notify: (match) => { delivered.push(match.id); return true; }, storage: { getItem: (k) => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; } },
+    fetch: async () => ({ ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(60000), available: true, lastSuccessfulFetch: now } }) }) });
+  const step = async (...next) => { records = next; await alerts().check(); return [...delivered]; };
+  assert.deepEqual(await step(quake('ak1', ',ak1,')), ['ak1']);
+  assert.deepEqual(await step(quake('us1', ',ak1,us1,')), ['ak1'], 'another network took over');
+  assert.deepEqual(await step(quake('at1', ',us1,at1,')), ['ak1'], 'and another, without the first ID');
+  assert.deepEqual(await step(quake('at1', ',at1,'), quake('nc9', ',nc9,')), ['ak1', 'nc9'], 'a different one is news');
+  for (const odd of [null, 5, ',,', '<b>']) assert.deepEqual(await step(quake('nc9', odd)), ['ak1', 'nc9']);
 });
 
 test('bar alerts are bounded, expire on their own and reject unknown kinds', () => {
@@ -226,10 +243,10 @@ test('near a border every source is asked, one failure is said, and warnings wit
   const here = square(-84, 42, -82, 43), batches = { 'nws-warnings': { records: [world('nws-warnings', 'WARNING', { geometry: here }), world('nws-warnings', 'WARNING', { geometry: here, id: 'twin' }), world('nws-warnings', 'WARNING', { geometry: null, validTo: now + 9000000 })], components: [{ id: 'entries', unreadable: 2, error: { code: 'malformed' } }] }, 'eccc-warnings': { records: [] } };
   const alerts = C.HazardAlerts.create({ now: () => now, getLocation: () => place, getSettings: () => ({ warnings: true, floods: true }), notify: (match) => { told.push(match.title); return true; }, sources: { warnings: async (id) => { asked.push(id); if (id === fail) throw new Error('offline'); return batches[id]; } } });
   await alerts.check(); assert.deepEqual(asked, ['nws-warnings', 'eccc-warnings']); assert.equal(told.length, 1, 'two zones of one warning are one alert'); assert.equal(alerts.state.matches.length, 1);
-  assert.deepEqual(alerts.state.status, { warning: { checkedAt: now, error: false, count: 2, sources: asked.slice(0, 2), unplaced: 3 }, flood: { uncovered: true } });
+  assert.deepEqual(alerts.state.status, { warning: { checkedAt: now, error: false, count: 2, sources: asked.slice(0, 2), unplaced: 1, unreadable: 2 }, flood: { uncovered: true } });
   const glance = () => C.glanceLines({ place, radiusMiles: 20, now, lightning: { covered: true, state: 'watching', closest: null }, hazards: [], hazardStatus: alerts.state.status }).slice(1);
   assert.deepEqual(glance().map((line) => line.title), ['No hazard alerts found for you', 'No flood warnings from Stormtrace here']);
-  assert.equal(glance()[0].detail, 'Checked severe weather warnings (US National Weather Service, Environment and Climate Change Canada) just now. 3 severe warnings have no usable map area');
+  assert.equal(glance()[0].detail, 'Checked severe weather warnings (US National Weather Service, Environment and Climate Change Canada) just now. 1 severe warning has no usable map area. 2 entries could not be read');
   fail = 'eccc-warnings'; await alerts.check(); assert.equal(alerts.state.status.warning.error, true); assert.equal(alerts.state.matches.length, 1);
   assert.match(glance()[0].title, /^Could not check severe weather warnings/);
   assert.ok(C.glanceLines({ place, radiusMiles: 20, now, lightning: { covered: false }, hazards: alerts.state.matches, hazardStatus: alerts.state.status }).some((line) => /^Could not check/.test(line.title)), 'also next to a warning from the other country');

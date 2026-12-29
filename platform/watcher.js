@@ -50,11 +50,15 @@ export function createLightningProviders({ root, fetch: fetcher, now, log = () =
  * Watches the saved place while the window is closed. The window holds the watch while it is open and says so every minute;
  * the service takes over when the window lets go, or when it stops answering. Place and settings are kept in memory only.
  * `providers` makes a new set of satellites for each watch, so nothing that is still under way from the last one can count
- * for this one. `awake` is a clock that stands still while the computer sleeps and that nobody can set.
+ * for this one. `awake` is a clock that stands still while the computer sleeps and that nobody can set. `askClock` tells how
+ * wrong this computer's clock is, as it does for the window.
  */
 export class Watcher {
-  constructor({ providers, sources, notify, rain = null, now = Date.now, awake = () => performance.now(), setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
-    Object.assign(this, { providers, sources, notify, rain, now, awake, setTimer, clearTimer });
+  constructor({ providers, sources, notify, rain = null, askClock = null, now = Date.now, awake = () => performance.now(), setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
+    Object.assign(this, { providers, sources, notify, rain, awake, setTimer, clearTimer });
+    // What was asked for with the wrong time is asked for again.
+    this.clock = askClock && new C.CorrectedClock({ ask: askClock, wall: now, steady: awake, onChange: () => { if (this.mode === "background" && this.settings.lightning) this.feed.start(); } });
+    this.now = this.clock?.now ?? now;
     this.mode = "off"; this.settings = null; this.leaseUntil = 0; this.timer = null;
     this.announced = { alerted: null, notified: [], lastAlertAt: 0, lastStormAt: 0 }; this.closest = null; this.coverage = new C.LightningCoverage();
     this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.satellites = []; this.hazards = null; this.storm = null; this.rainAnswer = null; this.rainAskedAt = -Infinity;
@@ -64,6 +68,7 @@ export class Watcher {
 
   /** The window is open and does the watching itself. It gets what was seen while it was closed until it says it has it. */
   hold(value, id = String(this.now())) {
+    this.clock?.refresh();
     if (this.mode === "background") this.end(id);
     this.settings = readWatchSettings(value); this.remember(value);
     this.mode = "window"; this.leaseUntil = this.awake() + LEASE_MS;
@@ -100,6 +105,7 @@ export class Watcher {
   }
   schedule() { this.clearTimer(this.timer); this.timer = this.setTimer(() => this.tick(), TICK_MS); this.timer?.unref?.(); }
   tick() {
+    this.clock?.refresh();
     if (this.mode === "window" && this.awake() > this.leaseUntil) this.takeOver();
     // A warning can end between two checks.
     if (this.mode === "background") { this.keeper.tidy(this.now()); this.hazards.refresh(); this.look(); }
@@ -114,12 +120,12 @@ export class Watcher {
     const slot = (time) => Math.floor(time / C.LIGHTNING_SLOT_MS) * C.LIGHTNING_SLOT_MS;
     this.keeper = new C.LightningKeeper({ from: slot(now - OVERLAP_MS), shared: slot(now), cells: this.batch?.cells });
     this.batch = null;
-    this.satellites = this.providers();
+    this.satellites = this.providers({ now: this.now });
     this.feed = C.createLightningFeed({
       providers: this.satellites, setTimer: this.setTimer, clearTimer: this.clearTimer,
       wanted: () => C.homeSatellites(place),
       onLightning: (news) => this.receive(news),
-      onStatus: ({ watching, failed, waiting, gaps }) => { this.status = { state: watching.length && failed.length === watching.length ? "offline" : waiting.length === watching.length ? "starting" : "watching", gaps: gaps.length + failed.length > 0 }; },
+      onStatus: ({ watching, failed, stopped, waiting, gaps }) => { this.status = { state: watching.length && failed.length === watching.length ? "offline" : stopped.length ? "stopped" : waiting.length === watching.length ? "starting" : "watching", gaps: gaps.length + failed.length > 0 }; },
     });
     this.hazards = C.HazardAlerts.create({
       sources: this.sources, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
@@ -172,9 +178,9 @@ export class Watcher {
     this.keeper = null;
   }
 
-  receive({ provider, records, since, complete }) {
+  receive({ provider, records, since, until, complete }) {
     const { place, radiusMiles, notifications } = this.settings, now = this.now(), satellite = provider.satellite.id;
-    this.keeper.add({ records, since, complete }, satellite); this.coverage.heard(satellite, now);
+    this.keeper.add({ records, since, complete }, satellite); this.coverage.heard(satellite, now, until);
     // Meteosat's first answer goes back an hour, further than the counts of this watch.
     if (complete) for (const cell of C.stormHistory(records, place, now)) if (!this.keeper.cells.has(cell.id)) this.track.set(cell.id, cell);
     this.keeper.tidy(now);

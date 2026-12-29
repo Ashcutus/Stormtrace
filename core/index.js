@@ -1,6 +1,7 @@
 import './model.js';
 import './geometry.js';
 import './history.js';
+import './clock.js';
 import './lightning.js';
 import './lightning-feed.js';
 import './hazard-alerts.js';

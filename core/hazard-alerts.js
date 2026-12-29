@@ -75,20 +75,25 @@
       }));
   }
 
+  /** An earthquake gets another ID when another network takes it over. USGS lists all of them. */
+  function quakeKeys(record) {
+    const ids = record.domainPayload.sourceFields?.ids;
+    return [...new Set([record.id, ...(typeof ids === 'string' ? ids.split(',').filter((id) => /^[\w-]{1,60}$/.test(id)).slice(0, 20) : [])])].map((id) => `earthquake:${id}`);
+  }
   // Earthquakes from the past day at or above the magnitude, within the radius.
   function quakeMatches(records, point, settings, now) {
     return records.flatMap((r) => {
       const p = r.domainPayload, km = C.distanceKm([point.lon, point.lat], r.geometry?.coordinates);
       if (p.magnitude == null || p.magnitude < settings.quakeMagnitude || r.observedAt < now - 86400000 || km == null || km > settings.quakeRadiusMiles * KM_PER_MILE) return [];
       const miles = Math.round(km / KM_PER_MILE);
-      return [{ kind: 'earthquake', id: r.id, rank: 3, key: `earthquake:${r.id}`,
+      return [{ kind: 'earthquake', id: r.id, rank: 3, key: `earthquake:${r.id}`, keys: quakeKeys(r),
         title: `M ${p.magnitude} earthquake ${miles} miles away`,
-        body: `USGS: ${p.place || 'location description unavailable'}. Preliminary details can change; check USGS for updates.` }];
+        body: `USGS: ${p.place || 'location description unavailable'}, ${localDate(r.observedAt)}. Preliminary details can change; check USGS for updates.` }];
     });
   }
 
   /**
-   * `sources` gives the records: warnings(id) as { records, components }, floods(), floodArea(id) as geometries, and quakes().
+   * `sources` gives warnings(id), floods() and quakes() as { records, components }, and floodArea(id) as geometries.
    * `storage` remembers what was already announced.
    */
   function createHazardAlerts({ sources, now = Date.now, getLocation, getSettings, notify, onChange = () => {}, storage = null, demo = false, setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) } = {}) {
@@ -123,9 +128,11 @@
         };
         const failedAt = Math.max(0, ...answers.map((part) => part.failedAt || 0));
         if (failedAt) status.failedAt = failedAt;
+        // Entries that could not be read might be about this place, so they are said instead of passed over.
+        status.unreadable = answers.reduce((sum, part) => sum + (part.unreadable || 0), 0);
         if (kind === 'warning') {
           status.sources = ids;
-          status.unplaced = [...parts].reduce((sum, [id, part]) => sum + (part.unreadable || 0) + (part.records && id !== UK_WARNINGS ? unplaced(part.records, matches, now()) : 0), 0);
+          status.unplaced = [...parts].reduce((sum, [id, part]) => sum + (part.records && id !== UK_WARNINGS ? unplaced(part.records, matches, now()) : 0), 0);
         }
         if (kind === 'flood') status.unchecked = missingAreas(answers[0].records || []).length;
         state.status[kind] = status;
@@ -135,14 +142,18 @@
       // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
       const seen = announce ? notified() : [], delivered = [];
       for (const m of announce ? state.matches : []) {
-        if (seen.includes(m.key) || told.has(m.key)) continue;
+        const names = m.keys || [m.key];
+        // An earthquake keeps every ID it is given, so a later one is not taken for another earthquake.
+        if (names.some((key) => seen.includes(key))) { delivered.push(...names.filter((key) => !seen.includes(key))); continue; }
+        if (names.some((key) => told.has(key))) continue;
         // True when it was shown, or a promise of that: one that could not be shown is tried again at the next check.
         const shown = notify?.(m);
         if (shown !== true && typeof shown?.then !== 'function') continue;
         // Kept here as well: without storage an alert would come back at every check.
-        told.add(m.key);
+        const forget = () => { for (const key of names) told.delete(key); };
+        for (const key of names) told.add(key);
         // Written down once it is on the screen, so whoever watches next never inherits one that was not shown.
-        if (shown === true) delivered.push(m.key); else shown.then((ok) => { if (ok === true) remember([...notified(), m.key]); else told.delete(m.key); }, () => told.delete(m.key));
+        if (shown === true) delivered.push(...names); else shown.then((ok) => { if (ok === true) remember([...notified(), ...names]); else forget(); }, forget);
       }
       if (delivered.length) remember([...seen, ...delivered]);
       onChange(state);
@@ -153,7 +164,7 @@
       // Small batches bound upstream requests. In a widespread flood the rest follow a minute later.
       for (let i = 0; i < wanted.length && current(); i += 3) {
         await Promise.all(wanted.slice(i, i + 3).map(async (id) => {
-          try { areas.set(id, (await sources.floodArea(id)).map((geometry) => C.normalizeGeometry(geometry)).filter(Boolean)); areaTries.delete(id); }
+          try { const outline = (await sources.floodArea(id)).map((geometry) => C.normalizeGeometry(geometry)).filter(Boolean); if (!outline.length) throw new Error('no outline'); areas.set(id, outline); areaTries.delete(id); }
           catch { areaTries.set(id, (areaTries.get(id) || 0) + 1); }
         }));
         if (current()) publish();
@@ -181,8 +192,8 @@
       const wanted = (kind) => settings[KINDS[kind]] ? sourcesFor[kind](point) : [];
       await Promise.all([
         ...wanted('warning').map((id) => source('warning', id, () => sources.warnings(id))),
-        ...wanted('flood').map((id) => source('flood', id, async () => ({ records: await sources.floods() }), (rows) => rows && floodAreas(rows, current))),
-        ...wanted('earthquake').map((id) => source('earthquake', id, async () => ({ records: await sources.quakes() }))),
+        ...wanted('flood').map((id) => source('flood', id, () => sources.floods(), (rows) => rows && floodAreas(rows, current))),
+        ...wanted('earthquake').map((id) => source('earthquake', id, () => sources.quakes())),
       ]);
       if (!current()) return state;
       clearTimer(soon); soon = state.status.flood?.unchecked && timer ? setTimer(check, 60 * 1000) : null;

@@ -32,8 +32,9 @@
       try {
         const snapshot = await this.snapshotStorage?.get("latest");
         if (snapshot) {
-          this.validate({ ...snapshot, observations: [] });
-          Object.assign(this.state, { records: snapshot.records, health: snapshot.health, configured: snapshot.configured, components: snapshot.components || [], cached: true });
+          const kept = { ...snapshot, observations: [] };
+          this.validate(kept);
+          Object.assign(this.state, { records: kept.records, health: kept.health, configured: kept.configured, components: kept.components || [], cached: true });
           this.changed();
         }
       } catch { this.storageFailure(); }
@@ -142,11 +143,9 @@
     const malformed = () => new C.ProviderError("malformed", id, "local_response");
     if (result?.configured !== true || !result.health || !Array.isArray(result.records) ||
         !Array.isArray(result.observations) || result.records.length > (source.id === "meteoalarm-warnings" ? 3000 : 2000)) throw malformed();
-    for (const record of result.records) {
-      const p = record?.domainPayload;
-      try { C.event(record); } catch { throw malformed(); }
-      let url;
-      try { url = new URL(p.url); } catch { throw malformed(); }
+    return C.keepReadable(result, (record) => {
+      C.event(record);
+      const p = record.domainPayload, url = new URL(p.url);
       if (record.kind !== "warning" || record.provider !== source.id || p.status !== "ISSUED" ||
           p.mode !== "bulletin" || typeof p.major !== "boolean" ||
           !["badge", "event", "headline", "area", "authority", "body", "instruction"].every(key => typeof p[key] === "string") ||
@@ -154,8 +153,7 @@
           (record.geometry && !["Polygon", "MultiPolygon"].includes(record.geometry.type)) ||
           url.protocol !== "https:" || url.username || url.password || !hosts[source.id].includes(url.host) ||
           (p.bulletins && (!Array.isArray(p.bulletins) || !p.bulletins.every(b => b && ["area","body","instruction"].every(k => typeof b[k] === "string"))))) throw malformed();
-    }
-    return result;
+    }, id);
   }
 
   const worldControllers = new Map();

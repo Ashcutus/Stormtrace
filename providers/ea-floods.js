@@ -9,26 +9,31 @@ const time = (v) => {
   if (check.toISOString().slice(0,19) !== local) fail();
   return /(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : null;
 };
-export function normalizeFloods(payload, fetchedAt) {
+/** The list, and how many entries could not be read. */
+export function readFloods(payload, fetchedAt) {
   if (payload?.meta != null && (typeof payload.meta !== 'object' || Array.isArray(payload.meta))) fail();
   for (const key of ['limit','offset']) if (payload?.meta?.[key] != null && (!Number.isInteger(payload.meta[key]) || payload.meta[key] < 0)) fail();
   if (!Array.isArray(payload?.items) || payload.items.length > 10000 || payload.meta?.offset > 0 || (payload.meta?.limit != null && payload.items.length >= payload.meta.limit)) fail();
-  const records = payload.items.map((p) => {
+  const seen = new Set();
+  return C.readEach(payload.items, (p) => {
     if (!p || typeof p.floodAreaID !== 'string' || !/^[A-Za-z0-9_-]+$/.test(p.floodAreaID) || !['http:', 'https:'].some((s) => p['@id'] === `${s}//environment.data.gov.uk/flood-monitoring/id/floods/${p.floodAreaID}`) || ![1,2,3,4].includes(p.severityLevel) || typeof p.severity !== 'string' || !p.severity.trim() || typeof p.description !== 'string' || !p.description.trim() || (p.message != null && typeof p.message !== 'string')) fail();
-    const sourceTimes = { reviewed: p.timeRaised, messageChanged: p.timeMessageChanged, severityChanged: p.timeSeverityChanged };
-    const times = Object.values(sourceTimes).map(time);
+    if (seen.has(p['@id'])) fail();
+    // A warning without one of its times still counts; the time is then unknown.
+    const sourceTimes = { reviewed: p.timeRaised ?? '', messageChanged: p.timeMessageChanged ?? '', severityChanged: p.timeSeverityChanged ?? '' };
+    const times = Object.values(sourceTimes).map((v) => v === '' ? null : time(v));
     const updatedAt = times.every((v) => v != null) ? Math.max(...times) : null;
     const area = p.floodArea;
     if (area != null && typeof area !== 'string' && (typeof area !== 'object' || Array.isArray(area))) fail();
     for (const k of ['county', 'riverOrSea']) if (area?.[k] != null && typeof area[k] !== 'string') fail();
-    return C.event({ id: p['@id'], kind: 'warning', provider: ID, sourceAuthority: source.authority, updatedAt,
+    const event = C.event({ id: p['@id'], kind: 'warning', provider: ID, sourceAuthority: source.authority, updatedAt,
       sourceSeverity: { level: p.severityLevel, classification: p.severity }, displayPriority: ['urgent','high','normal','low'][p.severityLevel-1],
       provenance: C.provenance(source, { fetchedAt, upstreamId: p['@id'], updatedAt, transformations: ['ea-flood-monitoring-normalization-v1'] }),
       domainPayload: { status: p.severityLevel === 4 ? 'NO_LONGER_IN_FORCE' : 'ACTIVE', level: p.severityLevel, classification: p.severity, headline: p.description, description: p.message || '', areaId: p.floodAreaID, county: area?.county || '', riverOrSea: area?.riverOrSea || '', sourceTimes, sourceFields: clone(p) } });
-  });
-  if (new Set(records.map((r) => r.id)).size !== records.length) fail();
-  return records;
+    seen.add(event.id);
+    return event;
+  }, ID);
 }
+export const normalizeFloods = (payload, fetchedAt) => readFloods(payload, fetchedAt).records;
 export class EnglandFloodProvider {
   constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), now = Date.now, log } = {}) {
     this.id = ID; this.fetch = fetcher; this.now = now; this.runner = new C.ProviderRunner(source, { now, log, freshnessBasis: 'fetch' }); this.lastResult = null; this.inflight = null;
@@ -47,8 +52,8 @@ export class EnglandFloodProvider {
         finally { reader.releaseLock(); }
       } else { body = await response.text(); if (body.length > 10000000) fail(); }
       let payload; try { payload = JSON.parse(body); } catch { throw new C.ProviderError('parse', ID, 'current'); }
-      const records = normalizeFloods(payload, this.now());
-      return { records, observations: [], sourceDataTimestamp: null };
+      const { records, unreadable } = readFloods(payload, this.now());
+      return { records, observations: [], sourceDataTimestamp: null, ...C.leftOut(unreadable, this.now()) };
     }).then((result) => { this.lastResult = clone(result); return result; }).finally(() => { this.inflight = null; });
     return this.inflight;
   }

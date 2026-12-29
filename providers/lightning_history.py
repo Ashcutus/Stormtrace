@@ -1,9 +1,11 @@
 """V1 zero-dependency Python transport; browser core owns event/history models."""
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener
 import json
 import time
+
+from providers.metoffice_warnings import NoRedirect
 
 
 def normalize_history_flashes(input_value):
@@ -46,8 +48,9 @@ class ProviderError(Exception):
 
 
 class LightningHistoryProvider:
-    def __init__(self, api_key, opener=urlopen, clock=lambda: int(time.time() * 1000), log=None):
-        self.api_key, self.opener, self.clock = api_key, opener, clock
+    def __init__(self, api_key, opener=None, clock=lambda: int(time.time() * 1000), log=None):
+        # The key goes to this one address only, never along with a redirect.
+        self.api_key, self.opener, self.clock = api_key, opener or build_opener(NoRedirect()).open, clock
         self.log = log or (lambda entry: print(json.dumps(entry), flush=True))
         self.health = {"lastAttemptedFetch": None, "lastSuccessfulFetch": None, "sourceDataTimestamp": None, "expectedUpdateInterval": None, "lastError": None, "consecutiveFailures": 0, "available": False, "freshness": "never_loaded"}
 

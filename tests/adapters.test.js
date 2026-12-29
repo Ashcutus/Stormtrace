@@ -128,7 +128,7 @@ class Window:
     def get_visible(self): return self.visible
     def get_size(self): return (1010, 720)
 app = S.StormtraceApplication("http://127.0.0.1:4999"); app.window = Window(); notices = []; app.send_notification = lambda ident, _n: notices.append(ident); ended = []
-app._begin_exit = lambda: ended.append(1)
+app._begin_exit = lambda: ended.append(1); own = types.SimpleNamespace(get_uri=lambda: "http://127.0.0.1:4999/?demo=0"); app.web_view = own
 said = lambda text: app._on_script_message(None, types.SimpleNamespace(get_js_value=lambda: types.SimpleNamespace(is_string=lambda: True, to_string=lambda: text)))
 assert app._on_delete_event(app.window, None) is True and ended == [1] and app.window.visible
 said("keep-watching:on"); app._on_delete_event(app.window, None); assert ended == [1] and not app.window.visible and notices == ["stormtrace-background"]
@@ -149,7 +149,7 @@ def leaving(taken):
     def finish(_result):
         if taken is None: raise repo.GLib.Error("no page")
         return types.SimpleNamespace(to_boolean=lambda: not taken)
-    view = types.SimpleNamespace(evaluate_javascript=lambda script, *rest: asked.append((script, rest[-1])), evaluate_javascript_finish=finish); one.web_view = view
+    view = types.SimpleNamespace(evaluate_javascript=lambda script, *rest: asked.append((script, rest[-1])), evaluate_javascript_finish=finish, get_uri=lambda: "http://127.0.0.1:4999/"); one.web_view = view
     repo.GLib.source_remove = lambda _i: None
     S.StormtraceApplication._begin_exit(one); assert "stormtrace:closing" in asked[0][0] and gone == []; asked[0][1](view, None); return one
 gone = []; asked = []
@@ -162,6 +162,25 @@ assert "watch: false" in asked[0][0]
 S.StormtraceApplication._manages_default_service = lambda _self: True
 one = leaving(True); one._exit_step_done("page"); assert gone == [], "still stopping"; one._on_service_stopped(types.SimpleNamespace(wait_finish=lambda _r: None), None); assert gone == ["window", "quit"]
 one = leaving(True); one._on_service_stopped(types.SimpleNamespace(wait_finish=lambda _r: None), None); assert gone == [], "still saving"; one._exit_step_done("page"); assert gone == ["window", "quit"]
+# Only Stormtrace's own page is shown, may use the bridge and gets the permissions.
+class Ask: pass
+repo.WebKit2.GeolocationPermissionRequest = repo.WebKit2.NotificationPermissionRequest = Ask
+def permission(uri):
+    said_yes = []; ask = Ask(); ask.allow = lambda: said_yes.append(True); ask.deny = lambda: said_yes.append(False)
+    app.web_view = types.SimpleNamespace(get_uri=lambda: uri); assert app._on_permission_request(app.web_view, ask) is True; return said_yes
+assert permission("http://127.0.0.1:4999/") == [True] and permission("https://evil.example/") == [False] and permission(None) == [False]
+before = len(ended); app.web_view = types.SimpleNamespace(get_uri=lambda: "https://evil.example/"); said("keep-watching:on"); assert app.keep_watching is False; said("quit"); assert len(ended) == before; app.web_view = own; said("quit"); assert len(ended) == before + 1
+kinds = types.SimpleNamespace(NAVIGATION_ACTION="nav", NEW_WINDOW_ACTION="new", RESPONSE="response"); repo.WebKit2.PolicyDecisionType = kinds; repo.WebKit2.NavigationType = types.SimpleNamespace(LINK_CLICKED="link", OTHER="other")
+opened = []; repo.Gio.AppInfo = types.SimpleNamespace(launch_default_for_uri=lambda uri, _c: opened.append(uri))
+def going(uri, how="other", kind="nav"):
+    stopped = []; opened.clear()
+    navigation = types.SimpleNamespace(get_request=lambda: types.SimpleNamespace(get_uri=lambda: uri), get_navigation_type=lambda: how)
+    taken = app._on_decide_policy(app.web_view, types.SimpleNamespace(get_navigation_action=lambda: navigation, ignore=lambda: stopped.append(1)), kind)
+    return taken, bool(stopped), list(opened)
+assert going("http://127.0.0.1:4999/client/a") == (False, False, [])
+for uri in ("https://evil.example/", "http://127.0.0.1:5000/", "file:///etc/passwd", "data:text/html,x", "http://127.0.0.1:99999/", ""): assert going(uri) == (True, True, []), uri
+assert going("https://www.metoffice.gov.uk/", "link") == (True, True, ["https://www.metoffice.gov.uk/"]) and going("https://www.metoffice.gov.uk/", "link", "new")[2]
+assert going("file:///etc/passwd", "link") == (True, True, []), "a link opens websites only"
 loads = []; app._on_page_terminated(types.SimpleNamespace(load_uri=loads.append), None); assert timers[-1]() is False and loads == ["http://127.0.0.1:4999"]
 print("ok")
 `;

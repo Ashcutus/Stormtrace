@@ -29,7 +29,7 @@
   /** The lightning that shows how the storms around a place move, for whoever watches next: without it their way is unknown for half an hour. */
   const stormHistory = (cells, place, now) => cells.filter((cell) => C.isRecentCell(cell) && cell.latest >= now - TRACK_MS && C.milesBetween(place, cell) <= TRACK_MILES).sort((a, b) => b.latest - a.latest).slice(0, TRACK_CELLS);
   /** Only a storm whose way is known well enough, and one alert an hour: it is an estimate, not a warning. Lightning that is here already has an alert of its own. */
-  const stormAlertDue = (storm, lastStormAt, now) => storm?.result.state === "approaching" && !storm.inside && storm.result.confidence !== "low" && Boolean(storm.result.arrival) && now - lastStormAt >= STORM_ALERT_PAUSE_MS;
+  const stormAlertDue = (storm, lastStormAt, now) => storm?.result.state === "approaching" && !storm.inside && storm.result.confidence !== "low" && Boolean(storm.result.arrival) && Math.abs(now - lastStormAt) >= STORM_ALERT_PAUSE_MS;
   const stormAlertText = ({ line }) => ({ title: line.title, body: `${line.detail} Not an official warning.` });
 
   /** One check that failed does not wipe what the last one found: that says itself when it is out of date. */

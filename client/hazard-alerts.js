@@ -9,9 +9,9 @@
         const batch = await json(`/api/hazards?source=${encodeURIComponent(id)}`);
         return id === 'metoffice-warnings-esri' ? globalThis.StormtraceWarningMap.valid(batch) : globalThis.StormtraceWarnings.worldBatch(id, batch);
       },
-      floods: async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')).records,
+      floods: async () => globalThis.StormtraceFloods.validBatch(await json('/api/floods')),
       floodArea: async (id) => ((await json(`/api/floods/area?id=${encodeURIComponent(id)}`)).features || []).map((feature) => feature.geometry),
-      quakes: async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes')).records,
+      quakes: async () => globalThis.StormtraceEarthquakes.validBatch(await json('/api/earthquakes')),
     };
     return alerts.create({ ...options, storage, sources });
   }

@@ -4,11 +4,10 @@
   const UI = globalThis.StormtraceUI;
   function validBatch(payload) {
     if (payload?.configured !== true || !payload.health || !Array.isArray(payload.records) || !Array.isArray(payload.observations)) throw new C.ProviderError('malformed','usgs','local_response');
-    for (const r of [...payload.records,...payload.observations]) {
+    return C.keepReadable(payload, (r) => {
       C.event(r); const p = r.domainPayload;
-      if (r.kind !== 'earthquake' || r.provider !== 'usgs' || !Number.isFinite(r.observedAt) || !Number.isFinite(r.updatedAt) || r.geometry?.type !== 'Point' || !Number.isFinite(p.depthKm) || (p.magnitude != null && !Number.isFinite(p.magnitude)) || (p.magnitudeType != null && typeof p.magnitudeType !== 'string') || !['status','url','network'].every((k) => typeof p[k] === 'string') || (p.place != null && typeof p.place !== 'string') || !/^https:\/\/earthquake\.usgs\.gov\/earthquakes\/eventpage\/[A-Za-z0-9_-]+\/?$/.test(p.url)) throw new C.ProviderError('malformed','usgs','local_response');
-    }
-    return payload;
+      if (r.kind !== 'earthquake' || r.provider !== 'usgs' || !Number.isFinite(r.observedAt) || !Number.isFinite(r.updatedAt) || r.geometry?.type !== 'Point' || (p.depthKm !== null && !Number.isFinite(p.depthKm)) || (p.magnitude != null && !Number.isFinite(p.magnitude)) || (p.magnitudeType != null && typeof p.magnitudeType !== 'string') || !['status','url','network'].every((k) => typeof p[k] === 'string') || (p.place != null && typeof p.place !== 'string') || !/^https:\/\/earthquake\.usgs\.gov\/earthquakes\/eventpage\/[A-Za-z0-9_-]+\/?$/.test(p.url)) throw new C.ProviderError('malformed','usgs','local_response');
+    }, 'usgs');
   }
   function visibleEarthquakes(records, { now = Date.now(), hours = 24, minimum = null, search = '' } = {}) {
     return records.filter((r) => r.observedAt <= now && r.observedAt >= now-hours*3600000 && (minimum == null || r.domainPayload.magnitude != null && r.domainPayload.magnitude >= minimum) && (r.domainPayload.place || '').toLowerCase().includes(search.trim().toLowerCase()))

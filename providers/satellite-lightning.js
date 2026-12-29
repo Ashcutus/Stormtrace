@@ -53,6 +53,7 @@
       this.id = id; this.satellite = satellite(id); this.source = goesSource; this.interval = 20000;
       this.fetch = fetcher; this.readFile = readFile; this.now = now; this.runner = new C.ProviderRunner(goesSource, { now, log });
       this.newest = ""; this.since = null; this.done = new Set(); this.trouble = new Map(); this.cancelled = new AbortController();
+      this.until = null; // The newest file ever read: an archive that still answers can have nothing new for hours.
     }
     /** For good: nothing is asked for any more. */
     cancel() { this.cancelled.abort(); }
@@ -87,13 +88,14 @@
             catch { problem ||= new C.ProviderError("malformed", goesSource.id, "flashes"); rejectedRecords += 1; this.trouble.set(key, { tries, over: tries >= MAX_TRIES }); continue; }
             this.done.add(key); this.trouble.delete(key);
             if (key > this.newest) this.newest = key;
+            this.until = Math.max(this.until ?? 0, goesStart(key));
           }
           if (files.every((result) => result.status === "rejected")) break; // Nothing gets through just now.
         }
         // Without the latest file and with nothing else new, there is no lightning to speak of.
         if (problem && !records.length && !this.done.has(listed.at(-1))) throw problem;
         const since = this.since; this.since = null; // Said once, with the first records that get through.
-        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: goesStart(this.newest), gaps: gaps(this.trouble), complete: false };
+        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: this.until, gaps: gaps(this.trouble), complete: false };
       });
     }
   }
@@ -102,8 +104,8 @@
   const METEOSAT_URL = "https://view.eumetsat.int/geoserver/mtg_fd/li_afa/ows?service=WMS&version=1.3.0";
   const FRAME_MS = 5 * 60000, MAX_FRAMES = 12, OLDEST_FRAME_MS = 70 * 60000;
   const VIEW = Object.freeze({ west: -40, south: -66, east: 68, north: 68, degrees: 0.05 });
-  // The published colour scale: flashes seen over a spot in five minutes, from 1 to 20 or more.
-  const SCALE = [[255, 255, 201], [255, 244, 178], [255, 237, 162], [255, 228, 143], [254, 221, 129], [254, 209, 109], [254, 195, 94], [254, 178, 76], [254, 165, 70], [253, 148, 63], [253, 131, 57], [252, 102, 49], [252, 81, 42], [242, 56, 36], [232, 38, 31], [219, 20, 29], [205, 11, 33], [188, 0, 37], [166, 0, 38], [139, 0, 38]];
+  // The colours in the pictures, read from the service itself: flashes seen over a spot in five minutes, from 1 to 20 or more.
+  const SCALE = [[254, 249, 189], [254, 243, 173], [255, 236, 158], [254, 229, 143], [254, 222, 128], [254, 213, 113], [254, 200, 98], [254, 186, 83], [254, 173, 73], [254, 160, 66], [253, 147, 62], [253, 130, 54], [253, 110, 47], [252, 86, 42], [246, 68, 38], [237, 51, 33], [228, 30, 29], [212, 16, 33], [195, 6, 36], [177, 0, 38]];
   function flashCount(red, green, blue) {
     let best = 1, nearest = Infinity;
     for (const [index, colour] of SCALE.entries()) {
@@ -134,7 +136,7 @@
   class MeteosatLightningProvider {
     constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), decodeImage, now = Date.now, log } = {}) {
       this.id = "meteosat"; this.satellite = satellite("meteosat"); this.source = meteosatSource; this.interval = 60000;
-      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.runner = new C.ProviderRunner(meteosatSource, { now, log }); this.cancelled = new AbortController();
+      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.until = null; this.runner = new C.ProviderRunner(meteosatSource, { now, log }); this.cancelled = new AbortController();
     }
     /** For good: nothing is asked for any more. */
     cancel() { this.cancelled.abort(); }
@@ -165,12 +167,12 @@
           for (const [position, result] of pictures.entries()) {
             const frame = batch[position], tries = (this.trouble.get(frame)?.tries ?? 0) + 1;
             if (result.status === "rejected") { problem ||= result.reason; this.trouble.set(frame, { tries, over: tries > MAX_TRIES }); continue; }
-            records.push(...result.value); this.done.add(frame); this.trouble.delete(frame); arrived += 1;
+            records.push(...result.value); this.done.add(frame); this.trouble.delete(frame); arrived += 1; this.until = Math.max(this.until ?? 0, frame + FRAME_MS);
           }
         }
         if (problem && !arrived && !this.done.has(newest)) throw problem;
         // A cell here is the whole of its five minutes, not a part to add to.
-        return { records, since: null, sourceDataTimestamp: this.done.size ? Math.max(...this.done) + FRAME_MS : null, gaps: gaps(this.trouble), complete: true };
+        return { records, since: null, sourceDataTimestamp: this.until, gaps: gaps(this.trouble), complete: true };
       });
     }
   }

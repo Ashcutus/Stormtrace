@@ -11,24 +11,26 @@ export function earthquakeLink(value) {
 }
 export function normalizeEarthquakes(payload, fetchedAt) {
   if (payload?.type !== 'FeatureCollection' || !Array.isArray(payload.features) || payload.features.length > 10000 || !timestamp(payload.metadata?.generated) || payload.metadata.status !== 200 || payload.metadata.count !== payload.features.length) fail();
-  const seen = new Set(), records = [];
-  for (const feature of payload.features) {
+  const seen = new Set();
+  const { records, unreadable } = C.readEach(payload.features, (feature) => {
     const p = feature?.properties;
     if (feature?.type !== 'Feature' || typeof feature.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(feature.id) || seen.has(feature.id) || !p || typeof p.type !== 'string') fail();
     seen.add(feature.id);
     // ComCat also carries quarry blasts and other non-earthquake events.
-    if (p.type !== 'earthquake') continue;
+    if (p.type !== 'earthquake') return null;
     if (!timestamp(p.time) || !timestamp(p.updated) || p.updated < p.time || (p.mag != null && !Number.isFinite(p.mag)) || !['status','net','code'].every((k) => typeof p[k] === 'string') || (p.place != null && typeof p.place !== 'string') || (p.magType != null && typeof p.magType !== 'string') || (p.alert != null && !['green','yellow','orange','red'].includes(p.alert))) fail();
-    const geometry = C.normalizeGeometry(feature.geometry);
-    if (geometry?.type !== 'Point' || geometry.coordinates.length !== 3) fail();
+    // An earthquake whose depth is not known yet is still an earthquake.
+    const place = feature.geometry?.coordinates, depthKm = Array.isArray(place) && place.length <= 3 ? place[2] ?? null : undefined;
+    const geometry = C.normalizeGeometry(depthKm === null ? { ...feature.geometry, coordinates: place.slice(0, 2) } : feature.geometry);
+    if (geometry?.type !== 'Point' || depthKm === undefined || depthKm !== null && geometry.coordinates.length !== 3) fail();
     const url = earthquakeLink(p.url);
-    records.push(C.event({ id: feature.id, kind: 'earthquake', provider: source.id, sourceAuthority: source.authority, observedAt: p.time, updatedAt: p.updated, geometry,
+    return C.event({ id: feature.id, kind: 'earthquake', provider: source.id, sourceAuthority: source.authority, observedAt: p.time, updatedAt: p.updated, geometry,
       sourceSeverity: { magnitude: p.mag ?? null, magnitudeType: p.magType ?? null, alert: p.alert ?? null, status: p.status }, displayPriority: 'normal',
       provenance: C.provenance(source, { fetchedAt, upstreamId: feature.id, observedAt: p.time, updatedAt: p.updated, transformations: ['usgs-summary-v1-normalization'] }),
-      domainPayload: { magnitude: p.mag ?? null, magnitudeType: p.magType ?? null, depthKm: geometry.coordinates[2], status: p.status, place: p.place ?? null, url, network: p.net, sourceCode: p.code, sourceFields: clone(p) } }));
-  }
+      domainPayload: { magnitude: p.mag ?? null, magnitudeType: p.magType ?? null, depthKm, status: p.status, place: p.place ?? null, url, network: p.net, sourceCode: p.code, sourceFields: clone(p) } });
+  }, source.id);
   // Current records are archived by the client; there are no separate revisions.
-  return { records, observations: [], sourceDataTimestamp: payload.metadata.generated };
+  return { records, observations: [], sourceDataTimestamp: payload.metadata.generated, ...C.leftOut(unreadable, fetchedAt) };
 }
 export class USGSEarthquakeProvider {
   constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), now = Date.now, log } = {}) {

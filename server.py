@@ -18,6 +18,7 @@ from providers.public_hazards import PublicHazardProvider, HazardError, SOURCES 
 from providers.usgs import USGSEarthquakeProvider, EarthquakeError
 from providers.ea_floods import EnglandFloodProvider, FloodError
 from providers.metoffice_warnings import MetOfficeWarningsProvider, WarningError
+from providers.clock import clock_offset
 from providers.lightning_history import LightningHistoryProvider, ProviderError, normalize_history_flashes
 
 
@@ -176,6 +177,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, WATCH)
         if parsed.path == "/api/rain":
             return self.send_json(405, {})
+        if parsed.path == "/api/clock":
+            return self.send_json(200, {"offset": clock_offset()})
         if parsed.path == "/api/update":
             return self.update_check()
         if parsed.path == "/api/theme":
@@ -231,14 +234,21 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(502, {"configured": True, "providerError": error.as_dict(), "health": {**WARNINGS_PROVIDER.health, "freshness": freshness}})
         if parsed.path == "/api/history":
             return self.history(parsed)
-        if any(part.startswith(".") for part in unquote(parsed.path).split("/")):
-            return self.send_json(404, {"error": "Not found"})
+        if self.private_path(): return self.send_json(404, {"error": "Not found"})
         return super().do_GET()
+
+    def private_path(self):
+        """Dot files, and names no file can have."""
+        path = unquote(urlparse(self.path).path)
+        return "\0" in path or any(part.startswith(".") for part in path.split("/"))
+
+    def list_directory(self, _path):
+        """Folders are not listed, as in the Node server."""
+        self.send_json(404, {"error": "Not found"})
 
     def do_HEAD(self):
         if not self.known_host(): return self.send_json(403, {"error": "Unknown host"})
-        if any(part.startswith(".") for part in unquote(urlparse(self.path).path).split("/")):
-            return self.send_json(404, {"error": "Not found"})
+        if self.private_path(): return self.send_json(404, {"error": "Not found"})
         return super().do_HEAD()
 
     def end_headers(self):
@@ -279,7 +289,7 @@ class Handler(SimpleHTTPRequestHandler):
             result = HISTORY_PROVIDER.history(minutes)
             return self.send_json(200, {"configured": True, **result})
         except ProviderError as error:
-            return self.send_json(error.status or 502, {
+            return self.send_json(error.status if error.status and error.status >= 400 else 502, {
                 "configured": True,
                 "error": f"History provider returned {error.status}" if error.status else "The history provider could not be reached.",
                 "providerError": error.as_dict(), "health": HISTORY_PROVIDER.health,

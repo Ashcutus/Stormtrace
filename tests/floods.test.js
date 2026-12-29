@@ -26,9 +26,22 @@ test('flood normalization parity preserves classifications, withdrawal, raw time
   assert.deepEqual(normalizeFloods({items:[]},1234),python({items:[]}));
 });
 test('malformed, duplicate and truncated feeds cannot become a healthy empty result',()=> {
-  const invalid=[{...fixture(),meta:'bad'}, {...fixture(),meta:{limit:'bad'}}, {}, {items:[{}]}, {items:fixture().items.concat(fixture().items)}, {...fixture(),meta:{limit:1}}, {...fixture(),meta:{offset:1}}];
+  const invalid=[{...fixture(),meta:'bad'}, {...fixture(),meta:{limit:'bad'}}, {}, {items:[{}]}, {...fixture(),meta:{limit:1}}, {...fixture(),meta:{offset:1}}];
   for (const change of [{severityLevel:true},{severityLevel:5},{timeRaised:'yesterday'},{timeRaised:'2026-02-30T09:00:00'},{'@id':'https://evil.invalid/x'},{floodArea:{county:7}}]) { const p=fixture();Object.assign(p.items[0],change);invalid.push(p); }
   for (const value of invalid) { assert.throws(()=>normalizeFloods(value,1234)); assert.throws(()=>python(value)); }
+});
+test('one odd flood entry is left out and counted, and one without a time stays in the list',async()=> {
+  const items=['one','two','three','four'].map((id)=>{const p=fixture().items[0];p.floodAreaID=id;p['@id']=`http://environment.data.gov.uk/flood-monitoring/id/floods/${id}`;return p;});
+  delete items[1].timeSeverityChanged;delete items[2].description;const payload={...fixture(),items:[...items,items[0]]};
+  const records=normalizeFloods(payload,1234);assert.deepEqual(records,python(payload));
+  assert.deepEqual(records.map((r)=>[r.domainPayload.areaId,r.domainPayload.sourceTimes.severityChanged==='']),[['one',false],['two',true],['four',false]]);
+  const provider=new EnglandFloodProvider({now:()=>1234,fetch:async()=>reply(payload)}),result=await provider.current();
+  assert.deepEqual(result.components,[{id:'entries',lastSuccessfulFetch:1234,unreadable:2,error:{code:'malformed',status:null}}]);F.validBatch({configured:true,...result});
+  const told=execFileSync('python3',['-c',`import io,json,sys
+from providers.ea_floods import EnglandFloodProvider
+print(json.dumps(EnglandFloodProvider(opener=lambda *a,**k: io.BytesIO(sys.stdin.buffer.read()),clock=lambda:1234).current()['components']))`],{input:JSON.stringify(payload),encoding:'utf8'});
+  assert.deepEqual(JSON.parse(told),result.components);
+  assert.match(globalThis.StormtraceUI.healthMessage({...result,records:[]},1234,'active alerts/warnings',0),/^Partial coverage\. .* 0 active alerts\/warnings\. 2 entries could not be read; check the official source\. An empty feed is not an all-clear\.$/);
 });
 test('provider shares bounded polling, quiet-feed health, failures and recovery',async()=> {
   let now=1234, calls=0, payload=fixture(), broken=false;

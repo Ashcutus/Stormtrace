@@ -61,7 +61,7 @@
   function lightningAlertDue(record, lastAlertAt, now) {
     const age = now - (record.latest ?? record.time);
     return Number.isFinite(record.time) && age >= -CLOCK_SKEW_MS && age <= alertMaxAge(record.satellite) && Number.isFinite(record.provenance?.observedAt)
-      && !record.provenance.transformations?.includes("time-inferred-from-fetch") && now - lastAlertAt >= COOLDOWN_MS;
+      && !record.provenance.transformations?.includes("time-inferred-from-fetch") && Math.abs(now - lastAlertAt) >= COOLDOWN_MS;
   }
 
   const DELAY = Object.fromEntries(C.LIGHTNING_SATELLITES.map(({ id, delay }) => [id, delay]));
@@ -155,8 +155,9 @@
     if (!lightning.covered) lines.push({ id: "lightning", title: "No lightning coverage here", detail: "No free lightning satellite watches this area.", urgent: false });
     else if (lightning.state === "paused") lines.push({ id: "lightning", title: "Lightning is paused", detail: "Resume it in Stormtrace.", urgent: false });
     else if (lightning.state === "offline") lines.push({ id: "lightning", title: "Lightning is unavailable", detail: "The satellites could not be reached. Stormtrace keeps trying.", urgent: false });
+    else if (closest && closest.miles <= CLOSEST_LIMIT_MILES && lightning.state !== "starting") lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${minutesAgo(closest.at, now)}${lightning.state === "stopped" ? ". The satellite has sent nothing new since" : ""}`, urgent: closest.miles <= radiusMiles });
+    else if (lightning.state === "stopped") lines.push({ id: "lightning", title: "No new lightning data", detail: "The satellite has stopped sending. Stormtrace keeps checking.", urgent: false });
     else if (lightning.state === "starting" || !closest && !Number.isFinite(lightning.since)) lines.push({ id: "lightning", title: "Checking for lightning", detail: "Loading the last few minutes.", urgent: false });
-    else if (closest && closest.miles <= CLOSEST_LIMIT_MILES) lines.push({ id: "lightning", title: `Lightning ${milesText(closest.miles).toLowerCase()} away, ${closest.direction}`, detail: `Closest in the past hour, ${minutesAgo(closest.at, now)}`, urgent: closest.miles <= radiusMiles });
     else {
       // Only the time that was really watched.
       const minutes = Math.max(1, Math.round((now - lightning.since) / 60000));
@@ -169,8 +170,8 @@
     const uncovered = quiet.filter((kind) => hazardStatus[kind].uncovered), failed = kinds.filter((kind) => hazardStatus[kind].error);
     const partly = quiet.filter((kind) => !hazardStatus[kind].error && hazardStatus[kind].unchecked);
     const clear = quiet.filter((kind) => !hazardStatus[kind].error && !hazardStatus[kind].unchecked && hazardStatus[kind].checkedAt);
-    const unplaced = hazardStatus.warning?.unplaced;
-    if (clear.length) lines.push({ id: "clear", title: `No ${hazards.length ? "other " : ""}hazard alerts ${unplaced ? "found " : ""}for you`, detail: `Checked ${list(clear.map((kind) => hazardName(kind, hazardStatus[kind])))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}${unplaced ? `. ${unplaced} severe ${unplaced === 1 ? "warning has" : "warnings have"} no usable map area` : ""}`, urgent: false });
+    const unplaced = hazardStatus.warning?.unplaced, unreadable = clear.reduce((sum, kind) => sum + (hazardStatus[kind].unreadable || 0), 0);
+    if (clear.length) lines.push({ id: "clear", title: `No ${hazards.length ? "other " : ""}hazard alerts ${unplaced || unreadable ? "found " : ""}for you`, detail: `Checked ${list(clear.map((kind) => hazardName(kind, hazardStatus[kind])))} ${minutesAgo(Math.min(...clear.map((kind) => hazardStatus[kind].checkedAt)), now)}${unplaced ? `. ${unplaced} severe ${unplaced === 1 ? "warning has" : "warnings have"} no usable map area` : ""}${unreadable ? `. ${unreadable} ${unreadable === 1 ? "entry" : "entries"} could not be read` : ""}`, urgent: false });
     if (partly.length) lines.push({ id: "failed", title: `Still checking ${list(partly.map((kind) => hazardName(kind, hazardStatus[kind])))}`, detail: `${partly.reduce((sum, kind) => sum + hazardStatus[kind].unchecked, 0)} areas to go`, urgent: false });
     if (failed.length) lines.push({ id: "failed", title: `Could not check ${list(failed.map((kind) => hazardName(kind, hazardStatus[kind])))}`, detail: "Stormtrace keeps trying. Check the official source.", urgent: false });
     if (uncovered.length) lines.push({ id: "failed", title: `No ${list(uncovered.map((kind) => HAZARD_KINDS[kind]), "or")} from Stormtrace here`, detail: "It has no official source for this place. Check your national weather service.", urgent: false });
@@ -189,9 +190,10 @@
         const span = value?.[id]; return Array.isArray(span) && span.length === 2 && span.every(Number.isFinite) && span[0] <= span[1] && span[1] <= now;
       }).map((id) => [id, [...value[id]]]));
     }
-    heard(id, now) {
+    /** `until` is the satellite's newest data: one that still answers but sends nothing new does not watch any more. */
+    heard(id, now, until = now) {
       const span = this.spans.get(id), back = LOOK_BACK_MS[id];
-      if (!back) return;
+      if (!back || C.satelliteSilent(id, until, now)) return;
       if (span && now >= span[1] && now - span[1] <= back) span[1] = now; else this.spans.set(id, [now - back, now]);
     }
     /** Joins what the window and the service know. Spans that do not touch have a break between them, so only the later counts. */

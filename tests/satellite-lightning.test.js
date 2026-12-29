@@ -63,7 +63,7 @@ function goesArchive(start) {
       return { ok: true, headers: headers(), arrayBuffer: async () => file };
     }
     const after = decodeURIComponent(/start-after=([^&]+)/.exec(url)[1]); archive.listed.push(after);
-    const keys = []; for (let time = archive.now - 30 * 60000; time <= archive.now - 40000; time += 20000) if (archive.name(time) > after && !archive.hidden.has(archive.name(time))) keys.push(archive.name(time));
+    const keys = []; for (let time = archive.now - 30 * 60000; time <= Math.min(archive.now - 40000, archive.stopped ?? Infinity); time += 20000) if (archive.name(time) > after && !archive.hidden.has(archive.name(time))) keys.push(archive.name(time));
     return { ok: true, headers: headers(), text: async () => `<ListBucketResult>${keys.map((item) => `<Key>${item}</Key>`).join("")}<Key>../other</Key></ListBucketResult>` };
   }, readFile: (file) => { if (archive.garbled.has(file)) throw new Error("garbled"); return { get: (column) => ({ value: { flash_lat: [40], flash_lon: [-130], flash_quality_flag: [0], flash_time_offset_of_first_event: [20000] }[column] }) }; } });
   return archive;
@@ -101,10 +101,43 @@ test("GOES files that cannot be read are given up, and no answer at all is a fai
   await assert.rejects(broken.poll(), { code: "malformed" }); assert.equal(broken.health.lastError.code, "malformed");
 });
 
+test("a satellite that stops sending is told from a quiet sky, however long its archive goes on answering", async () => {
+  const archive = goesArchive(Date.UTC(2026, 0, 1, 12, 7)), { provider } = archive, last = archive.now - 40000;
+  const silent = (result, at) => C.satelliteSilent(result === null ? "goes18" : provider.id, result?.sourceDataTimestamp, at);
+  assert.equal(silent(await provider.poll(), archive.now), false); archive.stopped = last;
+  archive.now += 4 * 60000; assert.equal(silent(await provider.poll(), archive.now), false);
+  for (const minutes of [2, 10, 24, 60, 180]) {
+    archive.now += minutes * 60000; const result = await provider.poll();
+    assert.equal(result.sourceDataTimestamp, last, `${minutes} minutes on`); assert.equal(silent(result, archive.now), true); assert.equal(result.health.freshness, minutes < 10 ? result.health.freshness : "stale");
+  }
+  // Started when it had already stopped: there is nothing at all, and that is no quiet sky either.
+  const late = goesArchive(archive.now); late.stopped = last; const nothing = await late.provider.poll();
+  assert.equal(nothing.records.length, 0); assert.equal(silent(nothing, late.now), true);
+  delete archive.stopped; assert.equal(silent(await provider.poll(), archive.now), false, "and back");
+
+  const frame = Date.UTC(2026, 11, 26, 20, 35); let now = frame + 14 * 60000;
+  const meteosat = new C.MeteosatLightningProvider({ now: () => now, decodeImage: async () => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) }), fetch: async (url) => url.includes("GetCapabilities")
+    ? { ok: true, headers: headers(), text: async () => '<Dimension name="time" default="2026-12-26T20:35:00Z" units="ISO8601">' } : { ok: true, headers: headers({ "content-type": "image/png" }), blob: async () => ({}) } });
+  for (const [minutes, expected] of [[14, false], [29, false], [31, true], [60, true], [100, true], [300, true]]) {
+    now = frame + minutes * 60000; const result = await meteosat.poll();
+    assert.equal(result.sourceDataTimestamp, frame + 5 * 60000); assert.equal(C.satelliteSilent("meteosat", result.sourceDataTimestamp, now), expected, `${minutes} minutes on`);
+  }
+});
+
+test("the feed names the satellites that have stopped", async () => {
+  let now = 1e12, until = now - 30000; const states = [], timers = [];
+  const provider = { id: "goes19", interval: 20000, now: () => now, satellite: { id: "goes19", name: "GOES-19" }, restart() {}, poll: async () => ({ records: [], since: null, complete: false, health: {}, sourceDataTimestamp: until }) };
+  const feed = Feed.create({ providers: [provider], wanted: () => new Set(["goes19"]), onLightning: () => {}, onStatus: (status) => states.push(status), setTimer: (run) => timers.push(run), clearTimer: () => {} });
+  const settle = () => new Promise(setImmediate), next = async () => { timers.at(-1)(); await settle(); return states.at(-1).stopped; };
+  feed.start(); await settle(); assert.deepEqual(states.at(-1).stopped, []);
+  now += 6 * 60000; assert.deepEqual(await next(), ["GOES-19"]);
+  until = now - 30000; assert.deepEqual(await next(), []); feed.stop();
+});
+
 test("Meteosat pictures become storm cells that hold at least what the colours say", async () => {
   const frame = Date.UTC(2026, 11, 26, 20, 35), view = { west: 0, south: 50, east: 0.4, north: 50.2, degrees: 0.05 };
   const data = new Uint8ClampedArray(8 * 4 * 4), paint = (x, y, colour) => data.set([...colour, 255], (y * 8 + x) * 4);
-  paint(0, 0, [255, 255, 201]); paint(1, 0, [253, 148, 63]); paint(7, 3, [139, 0, 38]);
+  paint(0, 0, [254, 249, 189]); paint(1, 0, [254, 160, 66]); paint(7, 3, [177, 0, 38]);
   const cells = C.normalizeMeteosatFrame({ width: 8, height: 4, data }, frame, 5, view);
   assert.deepEqual(cells.map((cell) => cell.flashes), [10, 20]);
   assert.equal(cells[0].time, frame); assert.equal(cells[0].latest, frame + 300000); assert.ok(Math.abs(cells[0].lon - 0.05) < 1e-9);
@@ -129,6 +162,13 @@ test("Meteosat pictures become storm cells that hold at least what the colours s
   assert.equal(asked.filter((time) => time === absent).length, 5); assert.equal(asked.length, 16); assert.equal((await provider.poll()).gaps, 1);
 });
 
+test("each of the twenty colours in Meteosat's pictures is the number of flashes it stands for", () => {
+  // Read from the service's own pictures, in order from one flash to twenty or more.
+  const colours = "254,249,189 254,243,173 255,236,158 254,229,143 254,222,128 254,213,113 254,200,98 254,186,83 254,173,73 254,160,66 253,147,62 253,130,54 253,110,47 252,86,42 246,68,38 237,51,33 228,30,29 212,16,33 195,6,36 177,0,38".split(" ").map((colour) => colour.split(",").map(Number));
+  const counts = colours.map((colour) => C.normalizeMeteosatFrame({ width: 1, height: 1, data: new Uint8ClampedArray([...colour, 255]) }, Date.UTC(2026, 11, 28, 20, 35), 5, { west: 0, south: 50, east: 0.05, north: 50.05, degrees: 0.05 })[0].flashes);
+  assert.deepEqual(counts, colours.map((_, index) => index + 1));
+});
+
 test("the feed downloads only the satellites that are wanted, backs off, and asks again after a pause", async () => {
   const timers = new Map(); let ids = 0, wanted = new Set(["a"]), fail = false, hold = null;
   const received = [], states = [], calls = { a: 0, b: 0 }, restarts = [];
@@ -136,7 +176,7 @@ test("the feed downloads only the satellites that are wanted, backs off, and ask
   const feed = Feed.create({ providers: [provider("a"), provider("b")], wanted: () => wanted, onLightning: (batch) => received.push(batch), onStatus: (status) => states.push(status), setTimer: (run, delay) => { timers.set(++ids, { run, delay }); return ids; }, clearTimer: (id) => timers.delete(id) });
   const settle = () => new Promise(setImmediate), fire = async () => { const [id, timer] = [...timers].at(-1); timers.delete(id); timer.run(); await settle(); return timer.delay; };
   feed.start(); await settle();
-  assert.deepEqual(calls, { a: 1, b: 0 }); assert.equal(received[0].first, true); assert.deepEqual(states.at(-1), { watching: ["A"], failed: [], gaps: [], waiting: [] });
+  assert.deepEqual(calls, { a: 1, b: 0 }); assert.equal(received[0].first, true); assert.deepEqual(states.at(-1), { watching: ["A"], failed: [], gaps: [], stopped: [], waiting: [] });
   assert.equal(await fire(), 20000); assert.equal(received[1].first, false);
   fail = true; await fire(); assert.deepEqual(states.at(-1).failed, ["A"]); assert.equal(await fire(), 40000); assert.equal([...timers.values()].at(-1).delay, 80000);
   fail = false; await fire();

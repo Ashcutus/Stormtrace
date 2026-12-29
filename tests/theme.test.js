@@ -103,3 +103,16 @@ test("the light or dark choice persists, ignores unknown values and leaves custo
   saved.set("stormtrace:settings", JSON.stringify({ themeMode: "sepia" }));
   assert.equal(loadApp({ storage }).state.themeMode, "auto");
 });
+
+test("text reads on every surface, whatever the theme", () => {
+  const app = loadApp(), variables = {}; app.document.documentElement.style.setProperty = (key, value) => { variables[key] = value; };
+  const light = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, index) => sum + v * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (a, b) => { const [high, low] = [light(a), light(b)].sort((x, y) => y - x); return (high + 0.05) / (low + 0.05); };
+  // The colours of catppuccin-latte and rose-pine, where the small text was hardest to read, and a careless choice of one's own.
+  const themes = { latte: { bg: "#eff1f5", surface: "#e6e9ef", surface2: "#dce0e8", surface3: "#ccd0da", text: "#4c4f69", muted: "#acb0be", violet: "#1e66f5" }, rose: { bg: "#faf4ed", surface: "#f2e9e1", surface2: "#ebe0d8", surface3: "#dfdad9", text: "#575279", muted: "#cecacd", violet: "#56949f" }, own: { bg: "#202020", surface: "#262626", surface2: "#303030", surface3: "#3a3a3a", text: "#505050", muted: "#404040", violet: "#333366" } };
+  for (const [name, palette] of Object.entries(themes)) {
+    app.state.themeSource = "custom"; app.state.customPalette = palette; app.applyActivePalette();
+    for (const key of ["--text", "--text-secondary", "--text-tertiary", "--violet-bright", "--danger"]) for (const surface of ["--bg", "--surface", "--surface-2", "--surface-3"]) assert.ok(contrast(variables[key], variables[surface]) >= 4.5, `${name} ${key} on ${surface}: ${variables[key]} on ${variables[surface]}`);
+  }
+  app.state.customPalette = { bg: "#101010", text: "#eeeeee" }; app.applyActivePalette(); assert.equal(variables["--text"], "#eeeeee", "a colour that reads is left alone");
+});
