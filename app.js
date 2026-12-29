@@ -21,7 +21,7 @@
   const platform = globalThis.StormtracePlatform;
   const providerRegistry = new core.ProviderRegistry();
   // Lightning goes by the real time, even when this computer's clock is wrong.
-  const clock = new core.CorrectedClock({ ask: async () => (await (await fetch("/api/clock", { cache: "no-store" })).json()).offset, onChange: clockCorrected });
+  const clock = new core.CorrectedClock({ ask: async () => (await (await fetch("/api/clock", { cache: "no-store", signal: AbortSignal.timeout(20000) })).json()).offset, onChange: clockCorrected });
   const satelliteProviders = [
     new core.GoesLightningProvider({ id: "goes19", now: clock.now, log: globalThis.StormtraceProviders.log }),
     new core.GoesLightningProvider({ id: "goes18", now: clock.now, log: globalThis.StormtraceProviders.log }),
@@ -394,7 +394,8 @@
       let loaded = false;
       const kept = keepMap(() => gl.setStyle(VECTOR_STYLE, { diff: false }));
       gl?.once?.("load", () => { loaded = true; });
-      gl?.on?.("sourcedata", (event) => { if (event.sourceId === "openmaptiles" && event.sourceDataType === "metadata") kept.loaded(); });
+      // The description of the map can arrive while every piece of it fails: only a piece makes it a map.
+      gl?.on?.("sourcedata", (event) => { if (event.sourceId === "openmaptiles" && event.tile) kept.loaded(); });
       gl?.on?.("error", (event) => {
         if (state.tileLayer !== vector) return;
         const { message = event?.message, status } = event?.error || {};
@@ -815,7 +816,9 @@
   }
 
   function ensureContrast(foreground, background, minimum) {
-    const target = colorLuminance(background) > 0.4 ? "#000000" : "#ffffff";
+    let target = colorLuminance(background) > 0.4 ? "#000000" : "#ffffff";
+    // On a middling background only one of the two may be able to reach it.
+    if (contrastRatio(target, background) < minimum) target = contrastRatio("#000000", background) > contrastRatio("#ffffff", background) ? "#000000" : "#ffffff";
     let colour = toHexColor(foreground, target);
     for (let step = 0; step < 10 && contrastRatio(colour, background) < minimum; step++) colour = mixHex(colour, target, 0.25);
     return colour;
@@ -946,7 +949,10 @@
   }
   function clockCorrected() {
     if (clockError()) toast(`This computer's clock is ${clockError()}`, "Lightning and its alerts allow for that. Set the clock to put the other times right.");
-    // What was asked for with the wrong time is asked for again.
+    // What was asked for, looked at or left out with the wrong time gets another turn.
+    const waiting = unsure; unsure = [];
+    for (const satellite of new Set(waiting.map((item) => item.satellite))) alertNearestLightning(satellite, waiting.filter((item) => item.satellite === satellite).map((item) => item.record));
+    if (state.db && clock.offset < 0) loadHistory().catch(reportStorageError);
     if (!isDemo && !state.monitoringPaused) lightningFeed.start();
   }
 
@@ -1026,19 +1032,23 @@
 
   let alerted = null;
   const ALERTED_KEY = "stormtrace:lightning-alerted";
+  // Lightning near the place that came before the clock was checked. With a wrong clock it looks too old or still to come.
+  let unsure = [];
   /**
    * One alert for the nearest new lightning. After a restart the last minutes are downloaded again, so the files that were
    * already looked at for this place are remembered.
    */
   function alertNearestLightning(satellite, records) {
     if (!state.userLocation || !state.notificationsEnabled) return;
-    const oldest = clock.now() - alertMaxAge(satellite.id), place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
+    const now = clock.now(), oldest = now - alertMaxAge(satellite.id), newest = now + ALERT_CLOCK_SKEW_MS, place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
     if (!alerted) try { alerted = JSON.parse(platform.settingsStorage.getItem(ALERTED_KEY)); } catch { alerted = null; }
     if (alerted?.place !== place || !Array.isArray(alerted.files)) alerted = { place, files: [] };
+    unsure = clock.known ? [] : [...unsure, ...records.filter((record) => strikeDistance(record) <= state.radiusMiles).map((record) => ({ satellite, record }))].slice(-500);
     const before = new Set(alerted.files), files = new Set();
     let nearest = null, distance = state.radiusMiles;
     for (const record of records) {
-      if ((record.latest ?? record.time) < oldest) continue;
+      const seen = record.latest ?? record.time;
+      if (seen < oldest || seen > newest) continue;
       const away = strikeDistance(record), file = `${satellite.id}:${record.provenance?.observedAt}`;
       if (away > state.radiusMiles || before.has(file)) continue;
       files.add(file);
@@ -2070,10 +2080,13 @@
 
   const ANGLE = String.raw`([-+]?\d+(?:\.\d+)?)\s*(?:°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*(?:(\d+(?:\.\d+)?)\s*["″]\s*)?)?)?`;
   const COORDINATES = new RegExp(`^${ANGLE}([NSEW])?(?:\\s*[,;/]\\s*|\\s+|(?<=[NSEW°'′"″]))${ANGLE}([NSEW])?$`, "i");
+  const LETTERS_FIRST = new RegExp(`^([NSEW])\\s*${ANGLE}[\\s,;/]*([NSEW])\\s*${ANGLE}$`, "i");
   /** Two coordinates as people, or this page, write them; null for anything else. They are read here and never looked up. */
   function readCoordinates(text) {
-    const match = COORDINATES.exec(text.trim().replace(/[−–]/g, "-"));
-    if (!match) return null;
+    const plain = text.trim().replace(/[−–]/g, "-"), before = LETTERS_FIRST.exec(plain);
+    const match = before ? [plain, ...before.slice(2, 5), before[1], ...before.slice(6, 9), before[5]] : COORDINATES.exec(plain);
+    // No place is called this: degrees written in a way that is not understood stay on this device as well.
+    if (!match) return /^[-+\d\s.,;:/°'′"″NSEW]+$/i.test(plain) && /\d\s*°/.test(plain) ? { lat: NaN, lon: NaN } : null;
     const read = ([degrees, minutes = 0, seconds = 0, letter = ""]) => {
       const size = Math.abs(Number(degrees)) + Number(minutes) / 60 + Number(seconds) / 3600;
       return { value: degrees.startsWith("-") || /[SW]/i.test(letter) ? -size : size, axis: /[NS]/i.test(letter) ? "lat" : letter ? "lon" : "" };
@@ -2238,7 +2251,7 @@
 
   async function loadHistory() {
     if (!state.db) return;
-    const saved = await platform.strikeStorage.load(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
+    const saved = await platform.strikeStorage.load(state.db, clock.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES);
     // Lightning that versions before 2.0 saved came from a network whose data may not be used this way.
     const retired = saved.filter((record) => !record.satellite && !String(record.id).startsWith("provider:") && record.provenance?.provider !== "lightning-history");
     const gone = new Set(retired);
@@ -2284,9 +2297,12 @@
 
   function pruneDatabase() {
     if (!state.db) return;
-    try { platform.strikeStorage.prune(state.db, Date.now() - HISTORY_HOURS * 60 * 60 * 1000, MAX_STORED_STRIKES); }
+    // To a clock that is a day out, everything saved looks expired. Until it has been checked only the number is limited.
+    const now = clock.now(), oldest = now - HISTORY_HOURS * 60 * 60 * 1000;
+    try { if (clock.known) platform.strikeStorage.prune(state.db, oldest, MAX_STORED_STRIKES); else platform.strikeStorage.cap(state.db, MAX_STORED_STRIKES); }
     catch { /* profile may be closing */ }
-    const expired = { "lightning-history": Date.now() - HISTORY_HOURS * 60 * 60 * 1000, [RETIRED_SOURCE]: Date.now() };
+    if (!clock.known) return;
+    const expired = { "lightning-history": oldest, [RETIRED_SOURCE]: now };
     for (const [provider, before] of Object.entries(expired)) state.revisionHistory?.retain({ before, keepLatest: false, provider, maxEvents: MAX_STORED_STRIKES }).catch(reportStorageError);
   }
 

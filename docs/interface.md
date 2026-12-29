@@ -66,7 +66,7 @@ Interface colours follow the active Omarchy palette or a custom palette. **Light
 
 ## Keyboard, location and saved settings
 
-Press `?` for the full shortcut list. Main-view shortcuts are suspended while a dialog is open or an editable field/source selector is active. Place search supports arrow selection, Enter and Escape with combobox state. Late results from an older query cannot replace a newer result; coordinates are read on this device in any usual form (`50.4, -4.1`, `33.9S 18.4E`, `50.40° N / 4.10° W`) and never sent to the place search.
+Press `?` for the full shortcut list. Main-view shortcuts are suspended while a dialog is open or an editable field/source selector is active. Place search supports arrow selection, Enter and Escape with combobox state. Late results from an older query cannot replace a newer result; coordinates are read on this device in any usual form (`50.4, -4.1`, `33.9S 18.4E`, `N50.4 W4.1`, `50.40° N / 4.10° W`) and never sent to the place search.
 
 All location controls are in **Your location** in the sidebar: **Locate me** (`G`), **Pick on map** and **Enter coordinates**. The **Set location** button in the header requests your position in one click, like **Locate me**. Location source/uncertainty feedback is separate from notification permission and delivery state. A manual monitoring point is identified as chosen manually; **Locate me** can replace it. **Desktop alerts** shows whether alerts are off, on (with the radius), waiting for permission or blocked by the system.
 

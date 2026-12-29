@@ -70,6 +70,8 @@
     const json = async (url) => { const response = await fetcher(url, { cache: 'no-store' }); if (!response.ok) throw new Error('unavailable'); return response.json(); };
     function notified() { try { const v = JSON.parse(storage?.getItem(NOTIFIED_KEY) || '[]'); return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : []; } catch { return []; } }
     function remember(keys) { try { storage?.setItem(NOTIFIED_KEY, JSON.stringify(keys.slice(-MAX_NOTIFIED))); } catch { /* alerts still work for this session */ } }
+    const severe = (records) => records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).sort((a, b) => a.domainPayload.level - b.domainPayload.level);
+    const missingAreas = (records) => [...new Set(severe(records).map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
     /** Matches what is held and passes on anything new. Called for each source as it answers: none waits for another. */
     function publish() {
       const settings = readSettings(getSettings?.()), point = getLocation?.();
@@ -79,28 +81,29 @@
         if (demo || !point || !settings[setting]) { delete held[kind]; delete state.status[kind]; continue; }
         const matches = held[kind] ? match[kind](held[kind]) : [];
         if (state.status[kind]) state.status[kind].count = matches.length;
+        // From the first moment: a warning whose area is not known yet may well be about this place.
+        if (kind === 'flood' && state.status.flood) state.status.flood.unchecked = missingAreas(held.flood || []).length;
         found.push(...matches);
       }
       state.matches = found.sort((a, b) => a.rank - b.rank);
       // Notify each source revision once, across restarts; the app decides whether desktop alerts are on.
       const seen = notified(), keys = (m) => m.keys || [m.key], known = (m) => keys(m).some((key) => seen.includes(key));
-      const done = state.matches.filter((m) => known(m) || notify?.(m) === true), added = done.flatMap(keys).filter((key) => !seen.includes(key));
-      if (added.length) remember([...seen, ...added]);
+      const before = seen.length;
+      // One earthquake can be in the list twice, so what has just been announced counts for the rest of the list.
+      for (const m of state.matches) if (known(m) || notify?.(m) === true) seen.push(...keys(m).filter((key) => !seen.includes(key)));
+      if (seen.length > before) remember(seen);
       onChange(state);
     }
     /** Area outlines rarely change, so they are kept. Severe warnings come first, and one that fails goes to the back. */
     async function floodAreas(records, current) {
-      const active = records.filter((r) => r.domainPayload.status === 'ACTIVE' && r.domainPayload.level <= 2).sort((a, b) => a.domainPayload.level - b.domainPayload.level);
-      const missing = () => [...new Set(active.map((r) => r.domainPayload.areaId))].filter((id) => !areas.has(id));
-      const wanted = missing().sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
-      state.status.flood.unchecked = missing().length;
+      const wanted = missingAreas(records).sort((a, b) => (areaTries.get(a) || 0) - (areaTries.get(b) || 0)).slice(0, 100);
       // Small batches bound upstream requests. In a widespread flood the rest follow a minute later.
       for (let i = 0; i < wanted.length && current(); i += 3) {
         await Promise.all(wanted.slice(i, i + 3).map(async (id) => {
           try { const result = await json(`/api/floods/area?id=${encodeURIComponent(id)}`); const outline = (result.features || []).map((f) => C.normalizeGeometry(f.geometry)).filter(Boolean); if (!outline.length) throw new Error('no outline'); areas.set(id, outline); areaTries.delete(id); }
           catch { areaTries.set(id, (areaTries.get(id) || 0) + 1); }
         }));
-        if (current() && state.status.flood) { state.status.flood.unchecked = missing().length; publish(); }
+        if (current() && state.status.flood) publish();
       }
     }
     async function check() {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import C from "../core/index.js";
@@ -24,10 +24,11 @@ test("coordinates in any usual form are understood here and never sent to the pl
   for (const [text, place] of Object.entries(forms)) { flown = null; await app.runSearch(text); assert.deepEqual(flown, place, text); }
   // Enter once more, on what the box itself shows now.
   await app.runSearch("50.4, -4.1"); flown = null; await app.runSearch(app.els.placeSearch.value); assert.deepEqual(flown, [50.4, -4.1]);
-  flown = null; for (const text of ["95N 10E", "10N 20S", "91, 0"]) { await app.runSearch(text); assert.match(app.elements.get("#searchStatus").textContent, /out of range/); }
+  for (const [text, place] of [["N50.4 W4.1", [50.4, -4.1]], ["w4.1,n50.4", [50.4, -4.1]], ["N 50° 30' W 4° 6'", [50.5, -4.1]], ["S33.9E18.4", [-33.9, 18.4]]]) { flown = null; await app.runSearch(text); assert.deepEqual(Array.from(flown ?? []), place, text); }
+  flown = null; for (const text of ["95N 10E", "10N 20S", "91, 0", "N95 E10", "50.4° 4.1° 3"]) { await app.runSearch(text); assert.match(app.elements.get("#searchStatus").textContent, /out of range/); }
   assert.equal(flown, null); assert.deepEqual(asked, []);
-  for (const text of ["75001", "10115 Berlin", "SE1 9GF", "Route 66"]) await app.runSearch(text);
-  assert.equal(asked.length, 4);
+  for (const text of ["75001", "10115 Berlin", "SE1 9GF", "E1 6EW", "N1 9NN", "SW1 1", "90210-1234", "Route 66"]) await app.runSearch(text);
+  assert.equal(asked.length, 8);
 });
 
 test("colours that were tried and not applied are forgotten", () => {
@@ -94,18 +95,22 @@ print(json.dumps([[int(n) for n in re.findall(r"[xy] = (-?\\d+)", c)] for c in o
 
 test("the stop routine ends this copy's own old server and nothing that only looks like it", async () => {
   const folder = mkdtempSync(join(tmpdir(), "stormtrace-stop-")), routine = execFileSync("sed", ["-n", "/^stop_managed_server() {/,/^}/p", new URL("../start-app.sh", import.meta.url).pathname], { encoding: "utf8" });
-  const run = async (name) => {
+  const app = join(folder, "stormtrace.lightning"), other = join(folder, "other-project");
+  for (const place of [app, other]) { mkdirSync(place); writeFileSync(join(place, "server.js"), "setTimeout(() => {}, 20000);\n"); writeFileSync(join(place, "server.py"), "import time; time.sleep(20)\n"); }
+  const run = async (...command) => {
     // Not a child of this test, which could not clear it away while it waits for the routine.
-    const pid = Number(execFileSync("bash", ["-c", `(exec -a "node ${name}" sleep 20) >/dev/null 2>&1 & echo $!`], { encoding: "utf8" })), alive = () => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").startsWith(`node ${name}`); } catch { return false; } };
+    const pid = Number(execFileSync("bash", ["-c", '"$@" >/dev/null 2>&1 & echo $!', "bash", ...command], { encoding: "utf8" })), alive = () => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes(command.at(-1)); } catch { return false; } };
     try {
       for (let tries = 0; tries < 100 && !alive(); tries += 1) await new Promise((done) => setTimeout(done, 10));
       assert.equal(alive(), true); writeFileSync(join(folder, "server.pid"), `${pid}\n`);
-      const code = execFileSync("bash", ["-c", `systemctl() { return 1; }\nserver_responding() { return 1; }\nAPP_DIR=/opt/stormtrace.lightning RUNTIME_DIR=${folder}\n${routine}\nstop_managed_server; echo $?`], { encoding: "utf8" }).trim();
+      const code = execFileSync("bash", ["-c", `systemctl() { return 1; }\nserver_responding() { return 1; }\nAPP_DIR=${app} RUNTIME_DIR=${folder}\n${routine}\nstop_managed_server; echo $?`], { encoding: "utf8" }).trim();
       return [code, !alive(), existsSync(join(folder, "server.pid"))];
     } finally { if (alive()) process.kill(pid, "SIGKILL"); }
   };
   try {
-    assert.deepEqual(await run("/home/someone/other-project/server.js"), ["0", false, false]);
-    assert.deepEqual(await run("/opt/stormtrace.lightning/server.js"), ["0", true, false]);
+    assert.deepEqual(await run(process.execPath, join(other, "server.js")), ["0", false, false]);
+    assert.deepEqual(await run("tail", "-f", join(app, "server.js")), ["0", false, false], "a program that has the file open");
+    assert.deepEqual(await run(process.execPath, join(app, "server.js")), ["0", true, false]);
+    assert.deepEqual(await run("python3", join(app, "server.py")), ["0", true, false]);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });

@@ -116,3 +116,12 @@ test("text reads on every surface, whatever the theme", () => {
   }
   app.state.customPalette = { bg: "#101010", text: "#eeeeee" }; app.applyActivePalette(); assert.equal(variables["--text"], "#eeeeee", "a colour that reads is left alone");
 });
+
+test("text on a middling background goes to the side where it can be read", () => {
+  const light = (hex) => { const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  for (const shade of ["#777777", "#888888", "#999999", "#aaaaaa"]) {
+    const app = loadApp(), colours = {}; app.document.documentElement.style.setProperty = (key, value) => { colours[key] = value; };
+    app.state.themeSource = "custom"; app.state.customPalette = Object.fromEntries(["bg", "surface", "surface2", "surface3", "text", "muted"].map((key) => [key, shade])); app.applyActivePalette();
+    const [high, low] = [light(colours["--text"]), light(shade)].sort((a, b) => b - a); assert.ok((high + 0.05) / (low + 0.05) >= 4.5, `${colours["--text"]} on ${shade}`);
+  }
+});
