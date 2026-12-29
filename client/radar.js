@@ -181,21 +181,25 @@
       } catch { globalThis.StormtraceUI.sourceStatus('radarNavButton',{cached:Boolean(displayed),health:{lastError:{code:'network'}}}); globalThis.StormtraceDiagnostics?.count("radarFailures"); globalThis.StormtraceDiagnostics?.count("networkFailures"); if (enabled && epoch === selectionGeneration) status.textContent = `Radar feed unavailable.${displayed ? ` Showing last loaded observation ${stamp(displayed)}.` : ''}`; }
       finally { clearTimeout(timeout); loading = false; if (enabled && epoch !== selectionGeneration) refresh(); }
     }
+    /** Pictures of one source never stand under the name of another. */
+    function clearFrames() {
+      if (overlay) map.removeLayer(overlay); if (pending) map.removeLayer(pending);
+      overlay = pending = displayed = null; records = []; followLatest = true;
+      slider.disabled = true; $('radarFrameTime').textContent = '';
+    }
     // The Layers checkbox drives radar; its checked state always mirrors whether radar is on.
     button.addEventListener('click', () => {
       enabled = !enabled; panel.hidden = !enabled; button.checked = enabled; stopPlayback();
       if(enabled)globalThis.StormtraceUI.scrollTo(panel);
       if (!enabled) { generation++; selectionGeneration++; cancelPending?.(); clearInterval(timer); if (overlay) map.removeLayer(overlay); if (pending) map.removeLayer(pending); overlay = pending = displayed = null; return; }
-      if (!chosen) { startingSource(); sourcePresentation(); }
+      if (!chosen) { const before = source; startingSource(); if (source !== before) clearFrames(); sourcePresentation(); }
       if (demo) { status.textContent = 'Live radar is disabled in demo mode.'; return; }
       refresh(); timer = setInterval(refresh, isWms() ? 60000 : 300000);
     });
     selection?.addEventListener('change', () => {
       source = selection.value; chosen = true; try { storage?.setItem(SOURCE_KEY, source); } catch { /* kept until the window closes */ }
       selectionGeneration++; generation++; cancelPending?.(); stopPlayback();
-      if (overlay) map.removeLayer(overlay); if (pending) map.removeLayer(pending);
-      overlay = pending = displayed = null; records = []; followLatest = true;
-      slider.disabled = true; $('radarFrameTime').textContent = ''; sourcePresentation();
+      clearFrames(); sourcePresentation();
       status.textContent = demo ? 'Live radar is disabled in demo mode.' : enabled ? 'Loading selected radar source…' : 'Turn on Radar to load this source.';
       if (enabled) { clearInterval(timer); timer = setInterval(refresh, isWms() ? 60000 : 300000); refresh(); }
     });

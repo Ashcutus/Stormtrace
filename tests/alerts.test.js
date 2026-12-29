@@ -263,3 +263,22 @@ test('warnings whose areas are still missing are looked at again after a minute'
   await alerts.start(); assert.deepEqual([...timers.values()].map(({ ms }) => ms).sort((a, b) => a - b), [60000, 300000]); assert.equal(alerts.state.status.warning.unplaced, 1); assert.equal(told.length, 0);
   partial = false; await [...timers.values()].find(({ ms }) => ms === 60000).task(); assert.equal(told.length, 1); assert.deepEqual([...timers.values()].map(({ ms }) => ms), [300000]); alerts.stop();
 });
+
+test('an earthquake that is in the list under two IDs is told once', async () => {
+  const time = now - 60000, source = C.getSource('usgs'), stored = new Map(), told = [];
+  const quake = (id) => C.event({ id, kind: 'earthquake', provider: 'usgs', sourceAuthority: source.authority, observedAt: time, updatedAt: time, geometry: { type: 'Point', coordinates: [-1, 51] }, provenance: C.provenance(source, { fetchedAt: now, observedAt: time, updatedAt: time }),
+    domainPayload: { magnitude: 5.3, depthKm: null, status: 'reviewed', network: 'us', url: `https://earthquake.usgs.gov/earthquakes/eventpage/${id}`, sourceFields: { ids: ',us1,nc1,' } } });
+  const alerts = globalThis.StormtraceHazardAlerts.create({ now: () => now, getLocation: () => ({ lat: 51, lon: -1 }), getSettings: () => ({ quakes: true }), storage: { getItem: (key) => stored.get(key), setItem: (key, value) => stored.set(key, value) }, notify: (match) => { told.push(match.id); return true; },
+    fetch: async () => ({ ok: true, json: async () => ({ configured: true, records: [quake('us1'), quake('nc1')], observations: [], health: { ...C.health(60000), available: true, lastSuccessfulFetch: now } }) }) });
+  await alerts.check(); assert.equal(alerts.state.status.earthquake.error, false); assert.equal(told.length, 1); await alerts.check(); assert.equal(told.length, 1);
+});
+
+test('a flood warning whose area is still being looked up is never passed over, not even for a moment', async () => {
+  const valid = globalThis.StormtraceFloods.validBatch, seen = []; globalThis.StormtraceFloods.validBatch = (value) => value;
+  try {
+    const record = { id: 'f1', domainPayload: { status: 'ACTIVE', level: 1, classification: 'Severe flood warning', headline: 'River', areaId: 'area1', sourceTimes: {} } };
+    const alerts = A.create({ now: () => now, getLocation: () => home, getSettings: () => ({ floods: true }), notify: () => true, storage: { getItem: () => null, setItem() {} }, onChange: (state) => { if (state.status.flood) seen.push([state.status.flood.count, state.status.flood.unchecked]); },
+      fetch: async (url) => ({ ok: true, json: async () => url === '/api/floods' ? { records: [record] } : { features: [{ geometry: square(-5, 50, -3, 51) }] } }) });
+    await alerts.check(); assert.deepEqual(seen[0], [0, 1]); assert.deepEqual(seen.at(-1), [1, 0]);
+  } finally { globalThis.StormtraceFloods.validBatch = valid; }
+});

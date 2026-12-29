@@ -2,7 +2,7 @@
   "use strict";
   const C = globalThis.StormtraceCore;
   const goesSource = C.getSource("goes-glm"), meteosatSource = C.getSource("meteosat-li");
-  const TIMEOUT_MS = 20000, MAX_FILE_BYTES = 6_000_000, BACKFILL_MS = 15 * 60000, OVERLAP_MS = 3 * 60000, MAX_TRIES = 4;
+  const TIMEOUT_MS = 20000, MAX_FILE_BYTES = 6_000_000, BACKFILL_MS = 15 * 60000, OVERLAP_MS = 3 * 60000, HOLE_MS = 2 * 60000, MAX_TRIES = 4;
   /** Files that failed more than once: lightning may be missing from the map. */
   const gaps = (trouble) => [...trouble.values()].filter(({ tries }) => tries > 1).length;
   const satellite = (id) => C.LIGHTNING_SATELLITES.find((item) => item.id === id);
@@ -94,8 +94,10 @@
         }
         // Without the latest file and with nothing else new, there is no lightning to speak of.
         if (problem && !records.length && !this.done.has(listed.at(-1))) throw problem;
+        // The archive itself can have a hole, for example after the satellite was off for a while.
+        const files = [...new Set([...this.done, ...this.trouble.keys(), ...listed])].map(goesStart).sort((a, b) => b - a), end = files.findIndex((time, index) => time - (files[index + 1] ?? start) > HOLE_MS);
         const since = this.since; this.since = null; // Said once, with the first records that get through.
-        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: this.until, gaps: gaps(this.trouble), complete: false };
+        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: this.until, unbroken: end < 0 ? null : files[end], gaps: gaps(this.trouble), complete: false };
       });
     }
   }

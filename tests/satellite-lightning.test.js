@@ -89,6 +89,14 @@ test("GOES polling starts on a cell boundary and reads every file once, whatever
   provider.restart(); assert.notEqual((await provider.poll()).since, null);
 });
 
+test("a hole in the GOES archive says from when on the lightning is known", async () => {
+  const archive = goesArchive(Date.UTC(2026, 0, 1, 0, 7)), { provider, name } = archive, at = (age) => archive.now - age, hide = (from, to) => { for (let age = from; age <= to; age += 20000) archive.hidden.add(name(at(age))); };
+  assert.equal((await provider.poll()).unbroken, null); provider.restart();
+  hide(40000 + 20000, 40000 + 60000); assert.equal((await provider.poll()).unbroken, null, "a file or three that are late are no hole"); archive.hidden.clear(); provider.restart();
+  hide(5 * 60000 + 40000, 9 * 60000 + 40000); assert.equal((await provider.poll()).unbroken, at(5 * 60000 + 20000)); archive.hidden.clear();
+  provider.restart(); hide(60000, 40 * 60000); assert.equal((await provider.poll()).unbroken, at(40000), "one file is no quarter of an hour");
+});
+
 test("GOES files that cannot be read are given up, and no answer at all is a failure that still starts from nothing", async () => {
   const archive = goesArchive(Date.UTC(2026, 0, 1, 12, 7)), { provider, name } = archive;
   await provider.poll(); archive.now += 40000; const bad = name(archive.now - 60000); archive.garbled.add(bad);

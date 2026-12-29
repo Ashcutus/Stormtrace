@@ -411,18 +411,21 @@ def warning(provider, id, fetched, issued, start, end, *, title, badge, area, ur
 
 
 def exceeded(raw):
-    return bool(raw.get('exceededTransferLimit') or (raw.get('properties') or {}).get('exceededTransferLimit'))
+    extra = raw.get('properties')
+    return bool(raw.get('exceededTransferLimit') or isinstance(extra, dict) and extra.get('exceededTransferLimit'))
 
 
 def normalize_nws(raw, fetched, known=None):
     """Alerts, and their areas from a second service. That one can fail, and while it is being filled it answers with a few
-    areas or none, as if all were well. An alert never changes, so it keeps the outline that `known` has for it."""
+    areas or none, as if all were well. The alert names its areas, so it shows when some have not arrived. An alert never
+    changes, so it keeps the outline that `known` has for it: its geometry and the note that came with that."""
     alerts, areas = raw
     warnings = features(alerts, 5000)
-    joined = {}
+    joined, short, note = {}, [], 'Some warning areas are unavailable on the map.'
     def read_area(row):
         p = row['properties']
-        group = joined.setdefault(string(p.get('cap_id'), True), {'shapes': [], 'sig': None, 'missing': False})
+        group = joined.setdefault(string(p.get('cap_id'), True), {'shapes': [], 'sig': None, 'missing': False, 'rows': 0})
+        group['rows'] += 1
         group['sig'] = group['sig'] or string(p.get('sig') or '') or None
         try:
             group['shapes'].extend(polygons(row.get('geometry')))
@@ -441,7 +444,7 @@ def normalize_nws(raw, fetched, known=None):
         id = string(p['id'], True)
         title = wording(p['event'])
         require(title.strip())
-        group = joined.get(id, {'shapes': [], 'sig': None, 'missing': False})
+        group = joined.get(id, {'shapes': [], 'sig': None, 'missing': False, 'rows': 0})
         suffix = re.search(r'\b(Warning|Watch|Advisory|Statement)\s*$', title, re.I)
         badge = suffix[1].upper() if suffix else {'W':'WARNING','A':'WATCH','Y':'ADVISORY','S':'STATEMENT'}.get(group['sig'], 'STATEMENT')
         native = {k: string(p.get(k), True) for k in ('severity', 'certainty', 'urgency')}
@@ -458,17 +461,22 @@ def normalize_nws(raw, fetched, known=None):
             own = polygons(row.get('geometry'))
         except (HazardError, KeyError, TypeError, AttributeError):
             own = []
-        geometry, before = multi(own or group['shapes']), (known or {}).get(id)
+        geometry, (before, before_note) = multi(own or group['shapes']), (known or {}).get(id) or (None, '')
+        codes = (p.get('geocode') or {}).get('UGC')
+        fewer = not own and isinstance(codes, list) and group['rows'] < len(codes)
         kept = not own and before is not None and len(before['coordinates']) > len(group['shapes'])
         if kept:
             geometry = before
+        major = bool(suffix and suffix[1].lower() == 'warning' and native['severity'] in ('Extreme', 'Severe'))
+        if fewer and (not kept or before_note):
+            short.append(major and fetched - issued < 3600000)
         r = warning('nws-warnings', id, fetched, issued, instant(p.get('onset') or p.get('effective')) or issued,
                     instant(p.get('ends') or p['expires']), title=title, badge=badge, area=wording(p['areaDesc']),
                     url=link, severity=native, authority=string(p.get('senderName') or '') or None,
                     headline=wording(p.get('headline')), body=wording(p.get('description')),
                     instruction=wording(p.get('instruction')), geometry=geometry,
-                    geometryNote='Some warning areas are unavailable on the map.' if geometry and group['missing'] and not own and not kept else '',
-                    major=bool(suffix and suffix[1].lower() == 'warning' and native['severity'] in ('Extreme', 'Severe')),
+                    geometryNote=before_note if kept else note if geometry and not own and (group['missing'] or fewer) else '',
+                    major=major,
                     **({'tracking': tracking[1]} if tracking else {}))
         r['displayPriority'] = {'Extreme':'urgent','Severe':'high','Moderate':'normal','Minor':'low'}.get(native['severity'], 'normal')
         r['provenance'].update(sourceUrl=URLS['nws-warnings'][0], areaSourceUrl=URLS['nws-warnings'][1],
@@ -476,6 +484,9 @@ def normalize_nws(raw, fetched, known=None):
                                transformations=['outline-from-an-earlier-answer'] if kept else ['nws-cap-id-area-join'] if group['shapes'] and not own else [])
         records.append(r)
     unreadable = read_each(warnings, read, HazardError)
+    # A severe one that is new, or many at once, will have their areas soon. A few others may never get them.
+    if any(short) or len(short) > max(3, len(warnings) // 20):
+        complete = False
     return unique(records, limit=5000), unreadable + lost, complete
 
 
@@ -858,7 +869,7 @@ class PublicHazardProvider:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 alerts = pool.submit(download, self.opener, urls[0], 12_000_000, 15)
                 areas = pool.submit(nws_areas, self.opener, urls[1])
-                known = {r['id']: r['geometry'] for r in (self.last_result or self.previous).get('records', []) if r.get('geometry')}
+                known = {r['id']: (r['geometry'], r['domainPayload'].get('geometryNote') or '') for r in (self.last_result or self.previous).get('records', []) if r.get('geometry')}
                 return normalize(self.id, [json.loads(alerts.result()), areas.result()], self.clock(), known)
         if self.id.startswith('meteoalarm-'):
             raw = download(self.opener, urls[0], 24_000_000)

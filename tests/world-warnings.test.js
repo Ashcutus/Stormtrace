@@ -85,19 +85,33 @@ test('NWS joins all areas by CAP ID and still lists warnings with no match', () 
 });
 
 test('US warnings stay when their areas are missing, and keep the outline they had', () => {
-  const alerts = json('nws-alerts'), areas = json('nws-areas'), whole = normalize('nws-warnings', [alerts, areas]), known = Object.fromEntries(whole.records.filter((r) => r.geometry).map((r) => [r.id, r.geometry]));
+  const alerts = json('nws-alerts'), areas = json('nws-areas'), whole = normalize('nws-warnings', [alerts, areas]), held = (result) => Object.fromEntries(result.records.filter((r) => r.geometry).map((r) => [r.id, [r.geometry, r.domainPayload.geometryNote]])), known = Object.fromEntries(whole.records.filter((r) => r.geometry).map((r) => [r.id, r.geometry]));
   assert.equal(whole.partial, undefined); assert.equal(whole.components, undefined);
   const drawn = (result) => Object.fromEntries(result.records.filter((r) => r.geometry).map((r) => [r.id, r.geometry])), nothing = { type: 'FeatureCollection', features: [] };
   const joined = alerts.features.filter((f) => !f.geometry && known[f.properties.id]).map((f) => f.properties.id); assert.ok(joined.length > 1);
   // It failed, it said "no areas" while it was being filled, there was more than could be read, or it has changed.
   for (const [name, answer] of Object.entries({ failed: null, empty: nothing, unfinished: { ...areas, features: areas.features.slice(0, 1), exceededTransferLimit: true }, changed: { error: 'x' } })) {
-    const first = normalize('nws-warnings', [alerts, answer]), again = normalize('nws-warnings', [alerts, answer], known); validateHazards('nws-warnings', first); validateHazards('nws-warnings', again);
+    const first = normalize('nws-warnings', [alerts, answer]), again = normalize('nws-warnings', [alerts, answer], held(whole)); validateHazards('nws-warnings', first); validateHazards('nws-warnings', again);
     assert.equal(first.records.length, whole.records.length, name); assert.ok(first.records.find((r) => r.id === alerts.features[0].properties.id).geometry, 'its own outline is enough');
     assert.equal(first.partial, true); assert.deepEqual(first.components, [{ id: 'alerts', lastSuccessfulFetch: now, error: null }, { id: 'areas', lastSuccessfulFetch: null, error: { code: 'upstream', status: null }, retryAt: now + 60000 }]);
     assert.ok(Object.keys(drawn(first)).length < Object.keys(known).length, name); assert.deepEqual(drawn(again), known, name);
   }
-  const fewer = normalize('nws-warnings', [alerts, { ...areas, features: areas.features.filter((f, i) => i % 2) }], known); assert.deepEqual(drawn(fewer), known, 'half filled, without a word about it');
+  const fewer = normalize('nws-warnings', [alerts, { ...areas, features: areas.features.filter((f, i) => i % 2) }], held(whole)); assert.deepEqual(drawn(fewer), known, 'half filled, without a word about it'); assert.ok(fewer.records.every((r) => !r.domainPayload.geometryNote));
   assert.equal(normalize('nws-warnings', [{ ...alerts, features: [] }, nothing]).partial, undefined, 'no warnings need no areas');
+});
+
+test('a US warning of which some areas have not arrived says so, and is asked for again while it is new', () => {
+  const alerts = json('nws-alerts'), areas = json('nws-areas'), { id, sent } = alerts.features[1].properties, at = Date.parse(sent), find = (result) => result.records.find((r) => r.id === id);
+  const lost = areas.features.findIndex((f) => f.properties.cap_id === id), some = { ...areas, features: areas.features.filter((f, index) => index !== lost) };
+  const run = (answer, when, known = null) => python("import json,sys\nfrom providers.public_hazards import normalize\nv=json.load(sys.stdin)\nprint(json.dumps(normalize('nws-warnings',v['raw'],v['now'],v['known'])))", { raw: [alerts, answer], now: when, known });
+  const whole = run(areas, at + 60000), part = run(some, at + 60000), old = run(some, at + 2 * 3600000);
+  assert.equal(find(whole).domainPayload.geometryNote, ''); assert.equal(whole.partial, undefined);
+  assert.ok(find(part).geometry.coordinates.length < find(whole).geometry.coordinates.length); assert.match(find(part).domainPayload.geometryNote, /unavailable/); assert.equal(part.partial, true);
+  assert.match(find(old).domainPayload.geometryNote, /unavailable/); assert.equal(old.partial, undefined, 'one that never gets its area is not asked for every minute');
+  // What is kept from an answer that had not everything either still says so.
+  const less = { ...areas, features: areas.features.filter((f) => f.properties.cap_id !== id) }, kept = run(less, at + 120000, { [id]: [find(part).geometry, find(part).domainPayload.geometryNote] });
+  assert.deepEqual(find(kept).geometry, find(part).geometry); assert.match(find(kept).domainPayload.geometryNote, /unavailable/); assert.equal(kept.partial, true);
+  for (const properties of ['text', 5, ['x']]) assert.equal(run({ ...areas, properties }, at + 60000).records.length, whole.records.length, 'odd details about the list');
 });
 
 test('the published colour decides, whatever severity a country gives it', () => {

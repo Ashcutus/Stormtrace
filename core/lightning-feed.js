@@ -27,7 +27,7 @@
         if (feed.failures) globalThis.StormtraceDiagnostics?.count("reconnects");
         feed.failures = 0; feed.gaps = result.gaps || 0;
         feed.stopped = C.satelliteSilent(feed.provider.satellite.id, result.sourceDataTimestamp, feed.provider.now?.() ?? Date.now());
-        onLightning({ provider: feed.provider, records: result.records, since: result.since, until: result.sourceDataTimestamp, complete: result.complete, first: !feed.loaded, health: result.health });
+        onLightning({ provider: feed.provider, records: result.records, since: result.since, until: result.sourceDataTimestamp, unbroken: result.unbroken ?? null, complete: result.complete, first: !feed.loaded, health: result.health });
         feed.loaded = true;
       } catch {
         globalThis.StormtraceDiagnostics?.count("networkFailures");

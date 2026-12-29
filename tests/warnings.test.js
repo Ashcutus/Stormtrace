@@ -7,7 +7,7 @@ import C from '../core/index.js';
 import '../platform/browser.js';
 import '../client/presentation.js';
 import '../client/warnings.js';
-import { MetOfficeWarningsProvider, WARNINGS_BASE, normalizeWarningCollection, parseWarningFeed, warningLink } from '../providers/metoffice-warnings.js';
+import { MetOfficeWarningsProvider, WARNINGS_BASE, normalizeWarningCollection, readWarningCollection, parseWarningFeed, warningLink } from '../providers/metoffice-warnings.js';
 const W = globalThis.StormtraceWarnings, P = globalThis.StormtracePlatform;
 const fixture = (name) => readFileSync(new URL(`fixtures/nswws/${name}`, import.meta.url), 'utf8');
 const collection = (name = 'issued') => JSON.parse(fixture(`${name}.json`));
@@ -50,9 +50,21 @@ test('invalid snapshots fail as a whole; empty success differs from malformed da
     (p) => { p.features[0].properties.validToDate = '2026-10-01T00:00:00Z'; },
     (p) => { p.features[0].properties.modifiedDate = 'bad'; },
     (p) => { p.features[0].geometry.coordinates[0][0][0][0] = 200; },
-    (p) => { p.features.push(p.features[0]); },
   ]) { const payload = collection(); mutate(payload); assert.throws(() => normalizeWarningCollection(payload, start), { code: 'malformed' }); }
   assert.throws(() => normalizeWarningCollection({ features: [] }, start), { code: 'malformed' });
+});
+
+test('one odd entry, or an odd notice about a change, does not hide the other warnings, in Node and Python', async () => {
+  const mixed = (entries) => { const payload = collection(); payload.features.push(...entries(payload.features[0])); return payload; };
+  const cancelled = (first) => { const copy = structuredClone(first); copy.properties.warningId = 'another'; copy.properties.warningStatus = 'CANCELLED'; return copy; };
+  for (const [entries, count] of [[() => [null], 1], [(first) => [first], 1], [(first) => [{ ...first, properties: 'text' }, null], 2]]) {
+    const result = readWarningCollection(mixed(entries), start); assert.equal(result.records.length, 1); assert.equal(result.unreadable, count);
+    assert.deepEqual(python('import json,sys; from providers.metoffice_warnings import read_collection; print(json.dumps(read_collection(json.loads(sys.stdin.read()),' + start + ')))', JSON.stringify(mixed(entries))), [result.records, count]);
+  }
+  assert.equal(readWarningCollection(mixed((first) => [cancelled(first)]), start, true).unreadable, 1, 'not in force'); assert.equal(readWarningCollection(mixed((first) => [cancelled(first)]), start).records.length, 2);
+  const s = upstream(), fetcher = s.provider.fetch; s.next('updated');
+  s.provider.fetch = async (url, options) => /\/objects\/feed$/.test(url) ? fetcher(url, options) : url.startsWith(`${WARNINGS_BASE}updated/`) ? reply(JSON.stringify({ type: 'FeatureCollection', features: [null] })) : reply(JSON.stringify(mixed(() => [null])));
+  const result = await s.provider.current(); assert.equal(result.records.length, 1); assert.equal(result.components[0].unreadable, 3, 'two notices and one warning');
 });
 
 test('Atom parsing supports namespaces and rejects unsafe links, DTDs, malformed XML and duplicate entries', () => {

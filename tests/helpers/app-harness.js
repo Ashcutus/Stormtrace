@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../../app.js", import.meta.url), "utf8");
 const settingsSource = readFileSync(new URL("../../client/settings.js", import.meta.url), "utf8");
 const locationSource = readFileSync(new URL("../../client/location.js", import.meta.url), "utf8");
 const exports = [
-  "bindControls", "checkProximityAlert", "showLightningStatus", "clock", "selectThemeSource", "updateNotificationUI", "renderHazardAlerts", "toggleNotifications", "runSearch", "syncWindowButtons", "saveSettings", "state", "els", "setLightningVisible", "connectFeed", "initializeRevisionHistory", "persistRevisions", "loadProviderHistory", "ingestStrikes", "appendStrikeTimeline", "trimMemory",
+  "bindControls", "initMap", "pruneDatabase", "applyActivePalette", "checkProximityAlert", "showLightningStatus", "clock", "selectThemeSource", "updateNotificationUI", "renderHazardAlerts", "toggleNotifications", "runSearch", "syncWindowButtons", "saveSettings", "state", "els", "setLightningVisible", "connectFeed", "initializeRevisionHistory", "persistRevisions", "loadProviderHistory", "ingestStrikes", "appendStrikeTimeline", "trimMemory",
   "timelineIndexAtOrAfter", "displayLongitude", "strikeIsInBounds", "render",
   "scheduleStats", "selectWindow", "handleVisibilityChange", "strikeDistance",
   "updateProximityStats", "loadHistory", "storeStrikes", "flushStrikes", "startDemo",
@@ -152,7 +152,7 @@ export function loadApp({ clockError = 0, search = "", indexedDB, keyRange, stor
     removeLayer(marker) { markers.delete(marker); },
   };
   return {
-    ...app, useStrikeStorage: (methods) => Object.assign(context.StormtracePlatform.strikeStorage, methods), notifications, navigator: context.navigator, document, elements, bounds, markers, timers,
+    ...app, context, useStrikeStorage: (methods) => Object.assign(context.StormtracePlatform.strikeStorage, methods), notifications, navigator: context.navigator, document, elements, bounds, markers, timers,
     now: () => now,
     advance(milliseconds) {
       const target = now + milliseconds;

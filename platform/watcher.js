@@ -56,12 +56,11 @@ export function createLightningProviders({ root, fetch: fetcher, now, log = () =
 export class Watcher {
   constructor({ providers, sources, notify, rain = null, askClock = null, log = (text) => console.error(text), now = Date.now, awake = () => performance.now(), setTimer = (...args) => setTimeout(...args), clearTimer = (id) => clearTimeout(id) }) {
     Object.assign(this, { providers, sources, notify, rain, log, awake, setTimer, clearTimer });
-    // What was asked for with the wrong time is asked for again.
-    this.clock = askClock && new C.CorrectedClock({ ask: askClock, wall: now, steady: awake, onChange: () => { if (this.mode === "background" && this.settings.lightning) this.feed.start(); } });
+    this.clock = askClock && new C.CorrectedClock({ ask: askClock, wall: now, steady: awake, onChange: () => this.clockCorrected() });
     this.now = this.clock?.now ?? now;
     this.mode = "off"; this.settings = null; this.leaseUntil = 0; this.timer = null;
     this.announced = { alerted: null, notified: [], lastAlertAt: 0, lastStormAt: 0 }; this.closest = null; this.coverage = new C.LightningCoverage();
-    this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.satellites = []; this.hazards = null; this.storm = null; this.rainAnswer = null; this.rainAskedAt = -Infinity;
+    this.unchecked = new C.UncheckedLightning(); this.keeper = null; this.batch = null; this.batches = 0; this.status = null; this.feed = null; this.satellites = []; this.hazards = null; this.storm = null; this.rainAnswer = null; this.rainAskedAt = -Infinity;
     this.track = new Map(); this.pending = new Set(); this.faults = new Set();
   }
   /** Runs one part of the watch. A fault in it is written down once, and the other parts and the next round go on. */
@@ -114,6 +113,7 @@ export class Watcher {
     if (this.mode === "window" && this.awake() > this.leaseUntil) this.takeOver();
     // A warning can end between two checks.
     if (this.mode === "background") {
+      if (!this.feed) this.guard("lightning", () => this.startLightning());
       this.guard("archive", () => this.keeper.tidy(this.now())); this.guard("warnings", () => this.hazards.refresh()); this.guard("outlook", () => this.look());
     }
     if (this.mode === "off") this.timer = null; else this.schedule();
@@ -122,11 +122,25 @@ export class Watcher {
   takeOver() {
     const { place, radiusMiles, keepWatching } = this.settings, now = this.now();
     if (!place || !keepWatching) { const batch = this.batch; this.stop(); this.batch = batch; return; }
-    this.mode = "background"; this.status = { state: this.settings.lightning ? "starting" : "paused", gaps: false };
+    // "Offline" until the satellites can be asked.
+    this.mode = "background"; this.status = { state: this.settings.lightning ? "offline" : "paused", gaps: false };
     // The window may have missed the end of its last minutes, so those are read again and it keeps the fuller count.
     const slot = (time) => Math.floor(time / C.LIGHTNING_SLOT_MS) * C.LIGHTNING_SLOT_MS;
     this.keeper = new C.LightningKeeper({ from: slot(now - OVERLAP_MS), shared: slot(now), cells: this.batch?.cells });
-    this.batch = null;
+    this.batch = null; this.unchecked.take();
+    this.hazards = C.HazardAlerts.create({
+      sources: this.sources, now: this.now, setTimer: (task, ms) => this.setTimer(() => this.guard("warnings", task), ms), clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
+      storage: { getItem: () => JSON.stringify(this.announced.notified), setItem: (_key, value) => { this.announced.notified = JSON.parse(value); } },
+      // One that is not shown is not remembered either, so the window can still show it.
+      notify: (match) => this.settings.notifications && this.show(match),
+    });
+    this.schedule();
+    this.guard("lightning", () => this.startLightning());
+    this.guard("warnings", () => this.hazards.start()); this.guard("outlook", () => this.look());
+  }
+  /** Apart from the other parts, and tried again each round: they go on when this one cannot start. */
+  startLightning() {
+    const { place, lightning } = this.settings;
     this.satellites = this.providers({ now: this.now });
     this.feed = C.createLightningFeed({
       providers: this.satellites, setTimer: this.setTimer, clearTimer: this.clearTimer,
@@ -135,16 +149,15 @@ export class Watcher {
       onLightning: (news) => { try { this.receive(news); } catch (error) { this.guard("lightning", () => { throw error; }); throw error; } },
       onStatus: ({ watching, failed, stopped, waiting, gaps }) => { this.status = { state: watching.length && failed.length === watching.length ? "offline" : stopped.length ? "stopped" : waiting.length === watching.length ? "starting" : "watching", gaps: gaps.length + failed.length > 0 }; },
     });
-    this.hazards = C.HazardAlerts.create({
-      sources: this.sources, now: this.now, setTimer: (task, ms) => this.setTimer(() => this.guard("warnings", task), ms), clearTimer: this.clearTimer, getLocation: () => place, getSettings: () => this.settings.hazardAlerts,
-      storage: { getItem: () => JSON.stringify(this.announced.notified), setItem: (_key, value) => { this.announced.notified = JSON.parse(value); } },
-      // One that is not shown is not remembered either, so the window can still show it.
-      notify: (match) => this.settings.notifications && this.show(match),
-    });
     // Lightning that was paused in the window stays paused.
-    this.schedule();
-    if (this.settings.lightning) this.guard("lightning", () => this.feed.start());
-    this.guard("warnings", () => this.hazards.start()); this.guard("outlook", () => this.look());
+    if (lightning) { this.status = { state: "starting", gaps: false }; this.feed.start(); }
+  }
+  /** What was asked for, or looked at, with the wrong time gets another turn. */
+  clockCorrected() {
+    const held = this.unchecked.take();
+    if (this.mode !== "background" || !this.settings.lightning) return;
+    for (const [satellite, records] of held) this.guard("lightning", () => this.announce(satellite, records));
+    this.feed?.start();
   }
   /** Is anything on its way? Storms from the lightning that is here already, rain from the radar every ten minutes. */
   look() {
@@ -187,12 +200,18 @@ export class Watcher {
     this.keeper = null;
   }
 
-  receive({ provider, records, since, until, complete }) {
-    const { place, radiusMiles, notifications } = this.settings, now = this.now(), satellite = provider.satellite.id;
-    this.keeper.add({ records, since, complete }, satellite); this.coverage.heard(satellite, now, until);
+  receive({ provider, records, since, until, unbroken, complete }) {
+    const { place, radiusMiles } = this.settings, now = this.now(), satellite = provider.satellite.id;
+    this.keeper.add({ records, since, complete }, satellite); this.coverage.heard(satellite, now, until, unbroken);
     // Meteosat's first answer goes back an hour, further than the counts of this watch.
     if (complete) for (const cell of C.stormHistory(records, place, now)) if (!this.keeper.cells.has(cell.id)) this.track.set(cell.id, cell);
     this.keeper.tidy(now);
+    this.unchecked.keep(satellite, records.filter((record) => C.milesBetween(place, record) <= radiusMiles), this.clock);
+    this.announce(satellite, records);
+  }
+  /** One alert for the nearest new lightning. */
+  announce(satellite, records) {
+    const { place, radiusMiles, notifications } = this.settings, now = this.now();
     if (!notifications) return;
     const before = this.announced.lastAlertAt, looked = this.announced.alerted;
     const { nearest, miles, alerted } = C.nearestNewLightning({ satellite, records, place, radiusMiles, alerted: this.announced.alerted, now });
@@ -203,18 +222,20 @@ export class Watcher {
     this.tell({ kind: "lightning", ...C.lightningAlertText(nearest, miles, { place, now }) }, () => { if (this.announced.lastAlertAt === now) Object.assign(this.announced, { lastAlertAt: before, alerted: looked }); });
   }
 
+  /** All lightning this watch knows of. Meteosat's first answer goes further back than its counts. */
+  seen(now) { return [...this.track.values(), ...this.keeper.recent(now)]; }
   /** What the bar icon warns of, as the window would say it. Null also means "nothing yet" while the first files arrive. */
   alert() {
     if (this.mode !== "background") return null;
     const { place, radiusMiles } = this.settings, now = this.now();
-    if (now - C.lightningNear(this.keeper.recent(now), place, radiusMiles, now).seenAt < NEARBY_ALERT_MS) return { kind: "lightning", title: `Lightning within ${radiusMiles} miles` };
+    if (now - C.lightningNear(this.seen(now), place, radiusMiles, now).seenAt < NEARBY_ALERT_MS) return { kind: "lightning", title: `Lightning within ${radiusMiles} miles` };
     const match = this.hazards.state.matches[0];
     return match ? { kind: match.kind, title: match.title } : null;
   }
   get starting() { return this.mode === "background" && this.status.state === "starting"; }
   glance() {
     if (this.mode !== "background") return null;
-    const { place, radiusMiles } = this.settings, now = this.now(), seen = C.lightningNear(this.keeper.recent(now), place, radiusMiles, now).closest, known = readClosest(this.closest, now);
+    const { place, radiusMiles } = this.settings, now = this.now(), seen = C.lightningNear(this.seen(now), place, radiusMiles, now).closest, known = readClosest(this.closest, now);
     return C.glanceLines({
       place, radiusMiles, now, storm: this.storm?.line, rain: C.rainStatus(this.rainAnswer, now, { time: deviceTime }), hazards: this.hazards.state.matches, hazardStatus: this.hazards.state.status,
       lightning: { covered: C.homeSatellites(place).size > 0, ...this.status, since: this.coverage.since(C.homeSatellites(place), now), closest: known && !(seen?.miles <= known.miles) ? known : seen },

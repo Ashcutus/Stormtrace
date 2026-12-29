@@ -35,18 +35,34 @@
    * that were already looked at for this place are remembered in `alerted`.
    */
   function nearestNewLightning({ satellite, records, place, radiusMiles, alerted, now, distance = (record) => milesBetween(place, record) }) {
-    const key = [place.lat, place.lon, radiusMiles].join(), oldest = now - alertMaxAge(satellite);
+    const key = [place.lat, place.lon, radiusMiles].join(), oldest = now - alertMaxAge(satellite), newest = now + CLOCK_SKEW_MS;
     const memory = alerted?.place === key && Array.isArray(alerted.files) ? alerted : { place: key, files: [] };
     const before = new Set(memory.files), files = new Set();
     let nearest = null, miles = radiusMiles;
     for (const record of records) {
-      if ((record.latest ?? record.time) < oldest) continue;
+      const seen = record.latest ?? record.time;
+      if (seen < oldest || seen > newest) continue;
       const away = distance(record), file = `${satellite}:${record.provenance?.observedAt}`;
       if (away > radiusMiles || before.has(file)) continue;
       files.add(file);
       if (away <= miles) { nearest = record; miles = away; }
     }
     return { nearest, miles, alerted: files.size ? { place: key, files: [...memory.files, ...files].slice(-150) } : memory };
+  }
+
+  /**
+   * Lightning near the place that came before this computer's clock was checked. With a wrong clock it looks too old or
+   * still to come, so it is kept and looked at again once the clock has been put right.
+   */
+  class UncheckedLightning {
+    constructor() { this.held = []; }
+    keep(satellite, records, clock) { this.held = !clock || clock.known ? [] : [...this.held, ...records.map((record) => ({ satellite, record }))].slice(-500); }
+    /** What was kept, by satellite, and forgets it. */
+    take() {
+      const satellites = new Map();
+      for (const { satellite, record } of this.held) satellites.set(satellite, [...(satellites.get(satellite) || []), record]);
+      this.held = []; return satellites;
+    }
   }
 
   function lightningAlertText(record, miles, { place, now, region = "" }) {
@@ -192,11 +208,15 @@
         const span = value?.[id]; return Array.isArray(span) && span.length === 2 && span.every(Number.isFinite) && span[0] <= span[1] && span[1] <= now;
       }).map((id) => [id, [...value[id]]]));
     }
-    /** `until` is the satellite's newest data: one that still answers but sends nothing new does not watch any more. */
-    heard(id, now, until = now) {
+    /**
+     * `until` is the satellite's newest data: one that still answers but sends nothing new does not watch any more. What
+     * was read can have a hole in it as well; `unbroken` then says from when on it has none.
+     */
+    heard(id, now, until = now, unbroken = null) {
       const span = this.spans.get(id), back = LOOK_BACK_MS[id];
       if (!back || C.satelliteSilent(id, until, now)) return;
       if (span && now >= span[1] && now - span[1] <= back) span[1] = now; else this.spans.set(id, [now - back, now]);
+      if (Number.isFinite(unbroken)) { const kept = this.spans.get(id); kept[0] = Math.min(now, Math.max(kept[0], unbroken)); }
     }
     /** Joins what the window and the service know. Spans that do not touch have a break between them, so only the later counts. */
     merge(value, now) {
@@ -221,5 +241,5 @@
       notified: join(a.notified, b.notified, C.HazardAlerts.MAX_NOTIFIED), lastAlertAt: Math.max(a.lastAlertAt || 0, b.lastAlertAt || 0), lastStormAt: Math.max(a.lastStormAt || 0, b.lastStormAt || 0),
     };
   }
-  Object.assign(C, { LightningCoverage, mergeAnnounced, COMPASS_POINTS: POINTS, milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, homeSatellites, alertMaxAge, nearestNewLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
+  Object.assign(C, { LightningCoverage, mergeAnnounced, COMPASS_POINTS: POINTS, milesBetween, bearing, compass, minutesAgo, milesText, satellitesNear, homeSatellites, alertMaxAge, nearestNewLightning, UncheckedLightning, lightningAlertDue, lightningAlertText, lightningNear, LightningKeeper, joinParts, packCells, unpackCells, warningAuthorities, glanceLines });
 })();

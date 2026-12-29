@@ -24,7 +24,7 @@ function rig({ hazards = {}, notify = () => true, rain = null, askClock = null, 
   const provider = (id) => ({ id, satellite: C.LIGHTNING_SATELLITES.find((item) => item.id === id), interval: 20000, now: () => now, next: [], polls: 0, restarts: 0, restart() { this.restarts += 1; }, async poll() { this.polls += 1; if (this.fail) throw new Error("offline"); return { since: null, complete: false, sourceDataTimestamp: this.stoppedAt ?? now, ...(this.next.shift() || { records: [] }), health: {} }; } });
   const providers = [provider("goes19"), provider("goes18"), provider("meteosat")]; let sets = 0;
   const sources = { warnings: async (id) => ({ records: hazards[id] || (id === "metoffice-warnings-esri" && hazards.warnings) || [] }), floods: async () => ({ records: [] }), floodArea: async () => [], quakes: async () => { if (hazards.failQuakes) throw new Error("offline"); return { records: hazards.quakes || [] }; } };
-  const watcher = new Watcher({ rain, askClock, log, providers: () => { sets += 1; return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
+  const watcher = new Watcher({ rain, askClock, log, providers: () => { sets += 1; if (hazards.failSatellites) throw new Error("reader"); return providers; }, sources, notify: async (message) => { shown.push(message); return notify(message); }, now: () => now, awake: () => now - slept, setTimer, clearTimer });
   // The time of day moves, by sleep or by hand; timers and the clock that nobody can set do not.
   function setClock(ms) { now += ms; slept += ms; for (const timer of timers.values()) timer.at += ms; }
   return {
@@ -452,4 +452,34 @@ test("the window that opens waits for alerts on their way to the screen, and hea
   assert.deepEqual(coverage.toJSON(), { goes19: [now - 60 * MINUTE, now], goes18: [now - 15 * MINUTE, now], meteosat: [now - 55 * MINUTE, now] }); assert.deepEqual(coverage.merge(null, now).toJSON().goes19, [now - 60 * MINUTE, now]);
   // A lost answer does not lose the hour that was watched.
   const { watcher: other, advance } = rig(); other.release(settings()); await settle(); await advance(50 * MINUTE); other.hold(settings()); assert.equal(other.hold(settings()).coverage.goes19[0], start - 15 * MINUTE);
+});
+
+for (const [name, error] of [["two minutes slow", -2 * MINUTE], ["five minutes fast", 5 * MINUTE]]) test(`the service tells of lightning that arrived before a clock that is ${name} was checked, once`, async () => {
+  let answer; const { watcher, shown, providers, advance } = rig({ askClock: () => new Promise((done) => { answer = done; }) }), real = start - error, item = () => ({ records: [flash(real - 40000)] });
+  watcher.hold(settings()); providers[0].next.push(item()); watcher.release(settings()); await settle(); assert.equal(shown.length, 0);
+  answer(-error); await settle(); assert.equal(watcher.now(), real); assert.equal(shown.length, 1); assert.match(shown[0].body, /40s ago|minute ago|just now|ago$/);
+  providers[0].next.push(item()); await advance(3 * MINUTE); assert.equal(shown.length, 1);
+});
+
+test("warnings go on when the satellites cannot be started, and those are tried again", async () => {
+  const hazards = { failSatellites: true, quakes: [] }, log = [], { watcher, advance, providers, sets } = rig({ hazards, log: (text) => log.push(text) }); let checks = 0;
+  const quakes = watcher.sources.quakes; watcher.sources.quakes = () => { checks += 1; return quakes(); };
+  watcher.release(settings({ hazardAlerts: { quakes: true } })); await settle(); assert.equal(checks, 1); assert.equal(watcher.mode, "background"); assert.equal(watcher.alert(), null);
+  assert.equal(watcher.glance().find((line) => line.id === "lightning").title, "Lightning is unavailable"); assert.deepEqual(log, ["Background watch, lightning: reader"]);
+  await advance(2 * MINUTE); assert.ok(sets() > 2); hazards.failSatellites = false; await advance(MINUTE); assert.ok(providers[0].polls > 0); assert.equal(watcher.glance().find((line) => line.id === "lightning").title, "No lightning nearby");
+  const made = sets(); await advance(5 * MINUTE); assert.equal(sets(), made, "started once");
+});
+
+test("a hole in the satellite's data shortens the time that is called quiet", async () => {
+  const coverage = new C.LightningCoverage(); coverage.heard("goes19", start, start, start - MINUTE); assert.equal(coverage.since(["goes19"], start), start - MINUTE);
+  coverage.heard("goes19", start + 5 * MINUTE, start + 5 * MINUTE, null); assert.equal(coverage.since(["goes19"], start + 5 * MINUTE), start - MINUTE);
+  coverage.heard("goes19", start + 9 * MINUTE, start + 9 * MINUTE, start + 8 * MINUTE); assert.equal(coverage.since(["goes19"], start + 9 * MINUTE), start + 8 * MINUTE);
+  const { watcher, providers } = rig(); providers[0].next.push({ records: [], unbroken: start - 2 * MINUTE }); watcher.release(settings()); await settle();
+  assert.equal(watcher.glance().find((line) => line.id === "lightning").detail, "None seen within 100 miles in the past 2 minutes");
+});
+
+test("lightning from before the watch began is on the card as well", async () => {
+  const london = { lat: 51.5, lon: -0.1 }, { watcher, providers } = rig(), frame = Math.floor((start - 25 * MINUTE) / (5 * MINUTE)) * 5 * MINUTE;
+  providers[2].next.push({ complete: true, records: [{ id: `cell:meteosat:${frame}:259:1`, satellite: "meteosat", time: frame, latest: frame + 5 * MINUTE, lat: 51.9, lon: 0.3, flashes: 4, provenance: { observedAt: frame, transformations: [] } }] });
+  watcher.release(settings({ place: london })); await settle(); assert.match(watcher.glance().find((line) => line.id === "lightning").title, /^Lightning about \d+ miles away|^Lightning \d+ miles away/i);
 });

@@ -99,3 +99,37 @@ test("a satellite that has stopped is never shown as live, nor its silence as no
   const late = loadApp(); Object.assign(late.state, { userLocation: tampa, radiusMiles: 20 });
   late.receiveLightning({ provider, records: [], until: null, complete: false, first: true, health: {} }); late.updateProximityStats(); assert.equal(late.els.nearbyCount.textContent, "No data", "stopped before the window was opened");
 });
+
+for (const [name, clockError] of [["two minutes slow", -2 * MINUTE], ["five minutes fast", 5 * MINUTE], ["right", 0]]) test(`lightning that arrives before a clock that is ${name} was checked is still told, once`, async () => {
+  let answer; const waiting = new Promise((done) => { answer = done; });
+  const app = loadApp({ clockError, notificationPermission: "granted", fetch: async (url) => url === "/api/clock" ? waiting : { ok: true, json: async () => ({ available: false }) } });
+  Object.assign(app.state, { userLocation: tampa, notificationsEnabled: true, radiusMiles: 20, monitoringPaused: true });
+  const checked = app.clock.refresh();
+  app.receiveLightning({ provider, records: [near(app, 40000)], until: app.now() - 40000, complete: false, first: false, health: {} });
+  assert.equal(app.notifications.length, clockError ? 0 : 1);
+  answer({ ok: true, json: async () => ({ offset: -clockError }) }); await checked;
+  assert.equal(app.notifications.length, 1); assert.match(app.notifications[0].body, /40s ago$/);
+  app.receiveLightning({ provider, records: [near(app, 40000)], until: app.now() - 40000, complete: false, first: false, health: {} });
+  assert.equal(app.notifications.length, 1);
+});
+
+test("saved lightning is kept and read by the corrected clock, and not thrown away by one that was never checked", async () => {
+  const DAY = 24 * 60 * MINUTE, app = loadApp({ clockError: 25 * 60 * MINUTE, fetch: async (url) => ({ ok: true, json: async () => url === "/api/clock" ? { offset: -25 * 60 * MINUTE } : { available: false } }) }), did = [];
+  app.useStrikeStorage({ prune: (_db, cutoff) => did.push(["prune", cutoff]), cap: () => did.push(["cap"]), load: async (_db, cutoff) => { did.push(["load", cutoff]); return []; } });
+  Object.assign(app.state, { db: {}, monitoringPaused: true });
+  app.pruneDatabase(); assert.deepEqual(did, [["cap"]]);
+  await app.clock.refresh(); await new Promise(setImmediate); app.pruneDatabase();
+  assert.deepEqual(did.slice(1), [["load", app.now() - DAY], ["prune", app.now() - DAY]]);
+  let first; const order = []; app.useStrikeStorage({ load: () => new Promise((done) => { order.push("begins"); first ??= done; if (order.length > 1) done([]); }) });
+  const both = [app.loadHistory(), app.loadHistory()]; await new Promise(setImmediate); assert.equal(order.length, 1, "the second waits for the first"); first([]); await Promise.all(both); assert.equal(order.length, 2);
+});
+
+test("a question about the time that gets no answer is given up and asked again", async () => {
+  const timeout = AbortSignal.timeout, limits = []; let asked = 0;
+  AbortSignal.timeout = (ms) => { const stop = new AbortController(); limits.push({ ms, stop }); return stop.signal; };
+  try {
+    const app = loadApp({ fetch: (url, options) => url === "/api/clock" ? new Promise((_, fail) => { asked += 1; options.signal?.addEventListener("abort", () => fail(options.signal.reason)); }) : Promise.resolve({ ok: true, json: async () => ({}) }) });
+    const first = app.clock.refresh(); assert.equal(limits.length, 1); assert.ok(limits[0].ms <= 30000);
+    limits[0].stop.abort(); await first; app.advance(2 * MINUTE); app.clock.refresh(); assert.equal(asked, 2);
+  } finally { AbortSignal.timeout = timeout; }
+});
