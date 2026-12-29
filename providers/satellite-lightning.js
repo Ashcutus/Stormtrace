@@ -52,6 +52,7 @@
       this.id = id; this.satellite = satellite(id); this.source = goesSource; this.interval = 20000;
       this.fetch = fetcher; this.readFile = readFile; this.now = now; this.runner = new C.ProviderRunner(goesSource, { now, log });
       this.newest = ""; this.since = null; this.done = new Set(); this.trouble = new Map();
+      this.until = null; // The newest file ever read: an archive that still answers can have nothing new for hours.
     }
     get health() { return this.runner.health; }
     restart() { this.newest = ""; this.since = null; this.done.clear(); this.trouble.clear(); }
@@ -84,13 +85,14 @@
             catch { problem ||= new C.ProviderError("malformed", goesSource.id, "flashes"); rejectedRecords += 1; this.trouble.set(key, { tries, over: tries >= MAX_TRIES }); continue; }
             this.done.add(key); this.trouble.delete(key);
             if (key > this.newest) this.newest = key;
+            this.until = Math.max(this.until ?? 0, goesStart(key));
           }
           if (files.every((result) => result.status === "rejected")) break; // Nothing gets through just now.
         }
         // Without the latest file and with nothing else new, there is no lightning to speak of.
         if (problem && !records.length && !this.done.has(listed.at(-1))) throw problem;
         const since = this.since; this.since = null; // Said once, with the first records that get through.
-        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: goesStart(this.newest), gaps: gaps(this.trouble), complete: false };
+        return { records: records.sort((a, b) => a.time - b.time), rejectedRecords, since, sourceDataTimestamp: this.until, gaps: gaps(this.trouble), complete: false };
       });
     }
   }
@@ -131,7 +133,7 @@
   class MeteosatLightningProvider {
     constructor({ fetch: fetcher = (...args) => globalThis.fetch(...args), decodeImage, now = Date.now, log } = {}) {
       this.id = "meteosat"; this.satellite = satellite("meteosat"); this.source = meteosatSource; this.interval = 60000;
-      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.runner = new C.ProviderRunner(meteosatSource, { now, log });
+      this.fetch = fetcher; this.decodeImage = decodeImage; this.now = now; this.done = new Set(); this.trouble = new Map(); this.until = null; this.runner = new C.ProviderRunner(meteosatSource, { now, log });
     }
     get health() { return this.runner.health; }
     restart() { this.done.clear(); this.trouble.clear(); }
@@ -160,12 +162,12 @@
           for (const [position, result] of pictures.entries()) {
             const frame = batch[position], tries = (this.trouble.get(frame)?.tries ?? 0) + 1;
             if (result.status === "rejected") { problem ||= result.reason; this.trouble.set(frame, { tries, over: tries > MAX_TRIES }); continue; }
-            records.push(...result.value); this.done.add(frame); this.trouble.delete(frame); arrived += 1;
+            records.push(...result.value); this.done.add(frame); this.trouble.delete(frame); arrived += 1; this.until = Math.max(this.until ?? 0, frame + FRAME_MS);
           }
         }
         if (problem && !arrived && !this.done.has(newest)) throw problem;
         // A cell here is the whole of its five minutes, not a part to add to.
-        return { records, since: null, sourceDataTimestamp: this.done.size ? Math.max(...this.done) + FRAME_MS : null, gaps: gaps(this.trouble), complete: true };
+        return { records, since: null, sourceDataTimestamp: this.until, gaps: gaps(this.trouble), complete: true };
       });
     }
   }

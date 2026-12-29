@@ -18,6 +18,7 @@ from providers.public_hazards import PublicHazardProvider, HazardError, SOURCES 
 from providers.usgs import USGSEarthquakeProvider, EarthquakeError
 from providers.ea_floods import EnglandFloodProvider, FloodError
 from providers.metoffice_warnings import MetOfficeWarningsProvider, WarningError
+from providers.clock import clock_offset
 from providers.lightning_history import LightningHistoryProvider, ProviderError, normalize_history_flashes
 
 
@@ -121,6 +122,8 @@ class Handler(SimpleHTTPRequestHandler):
                 "historyProvider": bool(API_KEY),
                 "alert": current_bar_alert(int(time.time() * 1000)),
             })
+        if parsed.path == "/api/clock":
+            return self.send_json(200, {"offset": clock_offset()})
         if parsed.path == "/api/update":
             return self.update_check()
         if parsed.path == "/api/theme":

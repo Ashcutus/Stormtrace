@@ -13,6 +13,7 @@ import { USGSEarthquakeProvider } from "./providers/usgs.js";
 import { EnglandFloodProvider } from "./providers/ea-floods.js";
 import { MetOfficeWarningsProvider } from "./providers/metoffice-warnings.js";
 
+import { clockOffset } from "./providers/clock.js";
 import { sanitizeDiagnostics } from "./platform/diagnostics.js";
 import { sanitizeBarStatus, currentBarAlert } from "./platform/bar-status.js";
 const mapOverlays = new MapOverlayProvider();
@@ -41,11 +42,11 @@ const contentTypes = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
-export function createStormtraceServer({ hazardProviders = Object.fromEntries(PUBLIC_HAZARD_IDS.map((id) => [id, new PublicHazardProvider({ id, worker: previous => publicHazardWorker(ROOT, id, previous) })])), publicRadarProviders = Object.fromEntries(['opera-radar', 'noaa-conus', 'noaa-alaska', 'noaa-hawaii', 'noaa-carib', 'noaa-guam', 'noaa-ptype-conus', 'noaa-ptype-alaska', 'noaa-ptype-hawaii', 'noaa-ptype-carib', 'noaa-ptype-guam', 'eccc-rain', 'eccc-snow', 'eccc-ptype'].map((source) => [source, new RadarResourceProvider({ id: core.radarProviderId(source), source, worker: (operation, key) => radarWorker(ROOT, operation, key, source) })])), earthquakesProvider = new USGSEarthquakeProvider(), floodsProvider = new EnglandFloodProvider(), radarProvider = new MetOfficeRadarProvider({ worker: (operation, key) => radarWorker(ROOT, operation, key) }), warningsProvider = new MetOfficeWarningsProvider({ apiKey: readLocalSetting(ROOT, "METOFFICE_WARNINGS_API_KEY"), log: (entry) => console.info(JSON.stringify(entry)) }), radarSetup = null } = {}) {
+export function createStormtraceServer({ clock = clockOffset, hazardProviders = Object.fromEntries(PUBLIC_HAZARD_IDS.map((id) => [id, new PublicHazardProvider({ id, worker: previous => publicHazardWorker(ROOT, id, previous) })])), publicRadarProviders = Object.fromEntries(['opera-radar', 'noaa-conus', 'noaa-alaska', 'noaa-hawaii', 'noaa-carib', 'noaa-guam', 'noaa-ptype-conus', 'noaa-ptype-alaska', 'noaa-ptype-hawaii', 'noaa-ptype-carib', 'noaa-ptype-guam', 'eccc-rain', 'eccc-snow', 'eccc-ptype'].map((source) => [source, new RadarResourceProvider({ id: core.radarProviderId(source), source, worker: (operation, key) => radarWorker(ROOT, operation, key, source) })])), earthquakesProvider = new USGSEarthquakeProvider(), floodsProvider = new EnglandFloodProvider(), radarProvider = new MetOfficeRadarProvider({ worker: (operation, key) => radarWorker(ROOT, operation, key) }), warningsProvider = new MetOfficeWarningsProvider({ apiKey: readLocalSetting(ROOT, "METOFFICE_WARNINGS_API_KEY"), log: (entry) => console.info(JSON.stringify(entry)) }), radarSetup = null } = {}) {
   // A finished setup clears radar caches so the new decoder is used straight away.
   radarSetup ||= new RadarSetup({ root: ROOT, onDone: () => [radarProvider, ...Object.values(publicRadarProviders)].forEach((provider) => provider.invalidate?.()) });
   return createServer((request, response) => {
-    handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup).catch((error) => {
+    handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, clock).catch((error) => {
       console.error(`Request failed: ${error.message}`);
       if (!response.headersSent) json(response, 500, { error: "Internal server error" });
       else response.destroy();
@@ -53,7 +54,7 @@ export function createStormtraceServer({ hazardProviders = Object.fromEntries(PU
   });
 }
 
-async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup) {
+async function handleRequest(request, response, warningsProvider, radarProvider, floodsProvider, earthquakesProvider, publicRadarProviders, hazardProviders, radarSetup, clock) {
   // Another website can point its own name at this computer; only this computer's names are answered. The header itself
   // decides: an address such as //127.0.0.1/ brings a host of its own, which would hide the name that was really used.
   const { host } = request.headers;
@@ -95,6 +96,10 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
       historyProvider: Boolean(API_KEY),
       alert: currentBarAlert(barAlert),
     });
+  }
+
+  if (url.pathname === "/api/clock") {
+    return json(response, 200, { offset: await clock() });
   }
 
   if (url.pathname === "/api/update") {

@@ -20,10 +20,12 @@
   const core = globalThis.StormtraceCore;
   const platform = globalThis.StormtracePlatform;
   const providerRegistry = new core.ProviderRegistry();
+  // Lightning goes by the real time, even when this computer's clock is wrong.
+  const clock = new core.CorrectedClock({ ask: async () => (await (await fetch("/api/clock", { cache: "no-store" })).json()).offset, onChange: clockCorrected });
   const satelliteProviders = [
-    new core.GoesLightningProvider({ id: "goes19", log: globalThis.StormtraceProviders.log }),
-    new core.GoesLightningProvider({ id: "goes18", log: globalThis.StormtraceProviders.log }),
-    new core.MeteosatLightningProvider({ decodeImage: globalThis.StormtraceLightningFeed.decodeImage, log: globalThis.StormtraceProviders.log }),
+    new core.GoesLightningProvider({ id: "goes19", now: clock.now, log: globalThis.StormtraceProviders.log }),
+    new core.GoesLightningProvider({ id: "goes18", now: clock.now, log: globalThis.StormtraceProviders.log }),
+    new core.MeteosatLightningProvider({ now: clock.now, decodeImage: globalThis.StormtraceLightningFeed.decodeImage, log: globalThis.StormtraceProviders.log }),
   ];
   const placeProvider = providerRegistry.register(new core.NominatimProvider({ log: globalThis.StormtraceProviders.log }));
   const isDemo = new URLSearchParams(location.search).get("demo") === "1";
@@ -905,14 +907,37 @@
     return core.satellitesInView({ south: lat - height, north: lat + height, west: lon - width, east: lon + width }, 4);
   }
 
-  function showLightningStatus({ watching, failed, gaps = [], waiting }) {
+  /** Minutes and direction, for example "3 min fast"; empty for a clock that is right. */
+  function clockError() {
+    const minutes = Math.round(Math.abs(clock.offset) / 60000);
+    return minutes ? `${minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} hours`} ${clock.offset < 0 ? "fast" : "slow"}` : "";
+  }
+  function clockCorrected() {
+    if (clockError()) toast(`This computer's clock is ${clockError()}`, "Lightning and its alerts allow for that. Set the clock to put the other times right.");
+    // What was asked for with the wrong time is asked for again.
+    if (!isDemo && !state.monitoringPaused) lightningFeed.start();
+  }
+
+  /** Whether a satellite over the saved place has nothing recent to say, or none is there. Then "0" would be a guess. */
+  function homeIsUnwatched() {
+    if (isDemo) return "";
+    const ids = [...homeSatellites()];
+    if (!ids.length || ids.some((id) => !state.satelliteClock.has(id))) return "—";
+    return ids.some((id) => core.satelliteSilent(id, state.satelliteClock.get(id), clock.now())) ? "No data" : "";
+  }
+
+  function showLightningStatus({ watching, failed, stopped = [], gaps = [], waiting }) {
     if (state.monitoringPaused) return;
+    clock.refresh();
+    scheduleStats(); // An answer that does not come changes what can be said about the last hour, too.
+    const trouble = [stopped.length ? `${stopped.join(" and ")} ${stopped.length > 1 ? "have" : "has"} stopped sending data` : "", failed.length ? `${failed.join(" and ")} could not be reached` : ""].filter(Boolean).join(" · ");
     if (!watching.length) setStatus("paused", "No coverage here", "No free lightning satellite watches this area");
-    else if (failed.length === watching.length) setStatus("error", "Reconnecting", `${failed.join(" and ")} could not be reached`);
-    else if (failed.length) setStatus("error", "Degraded", `${failed.join(" and ")} could not be reached`);
+    else if (failed.length === watching.length) setStatus("error", "Reconnecting", trouble);
+    else if (stopped.length + failed.length === watching.length) setStatus("error", "No live data", trouble);
+    else if (trouble) setStatus("error", "Degraded", trouble);
     else if (gaps.length) setStatus("error", "Degraded", `Some ${gaps.join(" and ")} data is missing`);
     else if (waiting.length === watching.length) setStatus("connecting", "Connecting", "Loading recent lightning…");
-    else setStatus("live", "Live", watching.join(" · "));
+    else setStatus("live", "Live", `${watching.join(" · ")}${clockError() ? ` · this clock is ${clockError()}` : ""}`);
   }
 
   /** Two parts of one storm cell: all their flashes, at the middle of them. */
@@ -929,7 +954,8 @@
 
   function receiveLightning({ provider, records, since = null, until = null, complete, first, health }) {
     state.providerHealth[provider.id] = health;
-    if (Number.isFinite(until)) state.satelliteClock.set(provider.satellite.id, until);
+    // Zero: it answers, and has had nothing for as far back as was asked.
+    if (Number.isFinite(until)) state.satelliteClock.set(provider.satellite.id, until); else if (!state.satelliteClock.has(provider.satellite.id)) state.satelliteClock.set(provider.satellite.id, 0);
     // Starting again: count from nothing, next to what the archive holds.
     if (since !== null) for (const [id, cell] of state.counted) if (cell.satellite === provider.satellite.id) state.counted.delete(id);
     countFlashes(provider.satellite, records, since);
@@ -972,7 +998,7 @@
    */
   function alertNearestLightning(satellite, records) {
     if (!state.userLocation || !state.notificationsEnabled) return;
-    const oldest = Date.now() - alertMaxAge(satellite.id), place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
+    const oldest = clock.now() - alertMaxAge(satellite.id), place = [state.userLocation.lat, state.userLocation.lon, state.radiusMiles].join();
     if (!alerted) try { alerted = JSON.parse(platform.settingsStorage.getItem(ALERTED_KEY)); } catch { alerted = null; }
     if (alerted?.place !== place || !Array.isArray(alerted.files)) alerted = { place, files: [] };
     const before = new Set(alerted.files), files = new Set();
@@ -998,7 +1024,7 @@
     const moments = new Map();
     for (const record of records) { const time = Math.floor((record.latest ?? record.time) / 10000) * 10000; moments.set(time, (moments.get(time) || 0) + record.flashes); }
     // A Meteosat picture is the whole of its moment, so it replaces what was there; GOES files add up.
-    const oldest = Date.now() - 30 * 60 * 1000, again = (time) => since !== null ? time >= since : satellite.id === "meteosat" && moments.has(time);
+    const oldest = clock.now() - 30 * 60 * 1000, again = (time) => since !== null ? time >= since : satellite.id === "meteosat" && moments.has(time);
     state.flashCounts = state.flashCounts.filter((entry) => entry.time >= oldest && !(entry.satellite === satellite.id && again(entry.time)));
     for (const [time, flashes] of moments) if (time >= oldest) state.flashCounts.push({ satellite: satellite.id, time, flashes });
   }
@@ -1006,7 +1032,7 @@
   /** Cells whose five minutes are over are written down once, not at every update. */
   function settleCells(all = false) {
     if (isDemo || !state.openCells.size) return;
-    const now = Date.now(), done = [];
+    const now = clock.now(), done = [];
     for (const [id, cell] of state.openCells) if (all || core.cellSettled(cell, now)) { done.push(cell); state.openCells.delete(id); }
     if (done.length && state.db) storeStrikes(done);
   }
@@ -1024,7 +1050,7 @@
   let archivedAt = 0;
   /** Joins storm cells that are no longer recent into hourly ones, in memory and in the archive. */
   function archiveOlderCells(force = false) {
-    const now = Date.now();
+    const now = clock.now();
     if (!force && now - archivedAt < 5 * 60 * 1000) return;
     archivedAt = now;
     for (const [id, cell] of state.counted) if (cell.time < now - 30 * 60 * 1000) state.counted.delete(id);
@@ -1168,7 +1194,7 @@
   }
 
   function ingestStrikes(rawStrikes, isNew = false, persist = true) {
-    const cutoff = Date.now() - HISTORY_HOURS * 60 * 60 * 1000;
+    const cutoff = clock.now() - HISTORY_HOURS * 60 * 60 * 1000;
     const additions = [];
 
     for (const raw of rawStrikes) {
@@ -1198,7 +1224,7 @@
 
   function flashStrikes(strikes) {
     if (!state.flashLayer || document.hidden || state.monitoringPaused || $("#mapLightning")?.checked === false) return;
-    const now = Date.now();
+    const now = clock.now();
     const mapBounds = state.map.getBounds();
     const bounds = { south: mapBounds.getSouth(), north: mapBounds.getNorth(), west: mapBounds.getWest(), east: mapBounds.getEast() };
     // Newest first, so a large packet flashes its latest strikes when the cap is reached.
@@ -1256,7 +1282,7 @@
   }
 
   function trimMemory() {
-    const cutoff = Date.now() - HISTORY_HOURS * 60 * 60 * 1000;
+    const cutoff = clock.now() - HISTORY_HOURS * 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
     let index = state.strikeTimelineStart;
     while (index < timeline.length && (timeline[index].time < cutoff || state.strikes.size > MAX_STORED_STRIKES)) {
@@ -1301,7 +1327,7 @@
 
   function selectedCutoff() {
     const minutes = state.selectedWindow === "live" ? LIVE_WINDOW_MINUTES : Number(state.selectedWindow);
-    return Date.now() - minutes * 60 * 1000;
+    return clock.now() - minutes * 60 * 1000;
   }
 
   function scheduleRender() {
@@ -1364,7 +1390,7 @@
     toRender.reverse();
     const renderIds = new Set();
     for (const strike of toRender) renderIds.add(strike.id);
-    const now = Date.now();
+    const now = clock.now();
 
     for (const [id, marker] of state.strikeMarkers) {
       if (renderIds.has(id)) continue;
@@ -1486,7 +1512,7 @@
     return { color: age.stroke, fillColor: age.old, radius: 3.6 + extra, opacity: 0.55, fillOpacity: 0.66 };
   }
 
-  function updateStrikeMarkerVisual(marker, strike, now = Date.now()) {
+  function updateStrikeMarkerVisual(marker, strike, now = clock.now()) {
     if (!marker || !strike) return;
     const selected = state.selectedStrikeId === strike.id;
     const hovered = state.hoveredStrikeId === strike.id;
@@ -1567,12 +1593,12 @@
   }
 
   function timelineRate(start) {
-    const now = Date.now(), recentStart = Math.max(start, timelineIndexAtOrAfter(now - 5 * 60 * 1000)), previousStart = Math.max(start, timelineIndexAtOrAfter(now - 10 * 60 * 1000));
+    const now = clock.now(), recentStart = Math.max(start, timelineIndexAtOrAfter(now - 5 * 60 * 1000)), previousStart = Math.max(start, timelineIndexAtOrAfter(now - 10 * 60 * 1000));
     return { recent: state.strikeTimeline.length - recentStart, previous: recentStart - previousStart };
   }
 
   function updateHotspots(strikes, start) {
-    const now = Date.now();
+    const now = clock.now();
     const cutoff = now - 60 * 60 * 1000;
     const recentCutoff = now - 10 * 60 * 1000;
     const groups = new Map();
@@ -1900,7 +1926,7 @@
       els.closestStrike.textContent = "—";
       return;
     }
-    const cutoff = Date.now() - 60 * 60 * 1000;
+    const cutoff = clock.now() - 60 * 60 * 1000;
     const timeline = state.strikeTimeline;
     const start = timelineIndexAtOrAfter(cutoff - WINDOW_REACH_MS);
     let nearbyCount = 0;
@@ -1920,7 +1946,7 @@
     }
     // Worked out afresh, so moving the place or the radius also changes what the bar says.
     state.lastNearbyStrikeAt = newestNearby;
-    els.nearbyCount.textContent = nearbyCount.toLocaleString();
+    els.nearbyCount.textContent = nearbyCount ? nearbyCount.toLocaleString() : homeIsUnwatched() || "0";
     els.closestStrike.textContent = Number.isFinite(closestDistance) ? formatMiles(closestDistance) : "—";
     publishBarStatus();
   }
@@ -1930,7 +1956,7 @@
     if (!globalThis.StormtraceHazardAlerts) return;
     hazardAlerts ||= globalThis.StormtraceHazardAlerts.create({
       getLocation: () => state.userLocation, getSettings: () => state.hazardAlerts,
-      notify: deliverHazardAlert, onChange: renderHazardAlerts, demo: isDemo,
+      notify: deliverHazardAlert, onChange: renderHazardAlerts, now: clock.now, demo: isDemo,
     });
     hazardAlerts.start();
   }
@@ -1968,7 +1994,7 @@
   // The bar shows the most urgent current alert: nearby lightning first, then hazards.
   function currentBarAlert() {
     if (!state.userLocation) return null;
-    if (Date.now() - state.lastNearbyStrikeAt < 10 * 60 * 1000) return { kind: "lightning", title: `Lightning within ${state.radiusMiles} miles` };
+    if (clock.now() - state.lastNearbyStrikeAt < 10 * 60 * 1000) return { kind: "lightning", title: `Lightning within ${state.radiusMiles} miles` };
     const match = hazardAlerts?.state.matches[0];
     return match ? { kind: match.kind, title: match.title } : null;
   }
@@ -1984,12 +2010,12 @@
 
   function checkProximityAlert(strike) {
     if (!state.notificationsEnabled || !state.userLocation || platform.notificationAdapter.permission() !== "granted") return;
-    const age=Date.now()-(strike.latest ?? strike.time);
+    const age=clock.now()-(strike.latest ?? strike.time);
     if (!Number.isFinite(strike.time) || age < -ALERT_CLOCK_SKEW_MS || age > alertMaxAge(strike.satellite) || !Number.isFinite(strike.provenance?.observedAt) || strike.provenance.transformations?.includes('time-inferred-from-fetch')) return;
-    if (Date.now() - state.lastAlertAt < ALERT_COOLDOWN_MS) return;
+    if (Math.abs(clock.now() - state.lastAlertAt) < ALERT_COOLDOWN_MS) return;
     const distance = strikeDistance(strike);
     if (distance > state.radiusMiles) return;
-    state.lastAlertAt = Date.now();
+    state.lastAlertAt = clock.now();
     const notification = platform.notificationAdapter.show({ title: "Lightning inside your alert radius",
       body: `${strike.satellite ? "About " : ""}${formatMiles(distance)} away · ${strike.region} · ${strike.satellite === "meteosat" ? "seen" : "detected"} ${relativeAge(strike.latest ?? strike.time)}`,
       icon: "/icon.svg",
@@ -2081,7 +2107,7 @@
   }
 
   function relativeAge(time) {
-    const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
+    const seconds = Math.max(0, Math.round((clock.now() - time) / 1000));
     if (seconds < 5) return "just now";
     if (seconds < 60) return `${seconds}s ago`;
     const minutes = Math.floor(seconds / 60);
