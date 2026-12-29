@@ -714,11 +714,7 @@ def normalize(provider, raw, fetched, shapes=None):
             result = dict(records=records, observations=[], sourceDataTimestamp=max(
                 (r['observedAt'] for r in records), default=None), **left_out(unreadable, fetched))
             if provider == 'nws-warnings' and not complete:
-                # The warnings are here, some of their areas are not: said, and asked for again soon.
-                result.update(partial=True, components=[
-                    dict(id='alerts', lastSuccessfulFetch=fetched, error=None),
-                    dict(id='areas', lastSuccessfulFetch=None, error=dict(code='upstream', status=None), retryAt=fetched + 60000),
-                    *result.get('components', [])])
+                without_areas(result, fetched)
             return result
         timestamps=[r['updatedAt'] for r in records if r['updatedAt'] is not None]
         return dict(records=records,observations=[r for r in records if r['domainPayload']['mode'] not in ('measurement','forecast')],sourceDataTimestamp=next((r['updatedAt'] for r in records if r['id']=='scales:0'),None) if provider=='swpc' else max(timestamps) if timestamps else None,**left_out(unreadable,fetched))
@@ -760,6 +756,23 @@ def shape_retry(path):
         return time.time() - retry.stat().st_mtime < 900
     except FileNotFoundError:
         return False
+
+
+def shapes_coming(path):
+    """Whether the outlines are being downloaded now: that takes up to a minute and a half."""
+    try:
+        return time.time() - path.with_suffix('.retry').stat().st_mtime < 120
+    except FileNotFoundError:
+        return cached_meteo_shapes(path) is None
+
+
+def without_areas(result, fetched):
+    """The warnings are here, some of their areas are not: said, and asked for again soon."""
+    result.update(partial=True, components=[
+        dict(id='alerts', lastSuccessfulFetch=fetched, error=None),
+        dict(id='areas', lastSuccessfulFetch=None, error=dict(code='upstream', status=None), retryAt=fetched + 60000),
+        *result.get('components', [])])
+    return result
 
 
 def download_meteo_shapes(path, opener):
@@ -873,15 +886,18 @@ class PublicHazardProvider:
                 return normalize(self.id, [json.loads(alerts.result()), areas.result()], self.clock(), known)
         if self.id.startswith('meteoalarm-'):
             raw = download(self.opener, urls[0], 24_000_000)
-            shapes = None
+            shapes, coming = None, False
             if any(meteo_codes(entry) and not entry.findall(CAP+'polygon') for entry in meteo_feed(raw)):
                 shapes = cached_meteo_shapes()
                 if shapes is None:
+                    coming = shapes_coming(shape_path())
                     try:
                         self.schedule_shapes()
                     except OSError:
                         pass
-            return normalize(self.id, raw, self.clock(), shapes)
+            fetched = self.clock()
+            result = normalize(self.id, raw, fetched, shapes)
+            return without_areas(result, fetched) if coming else result
         if self.id == 'eccc-warnings':
             return normalize(self.id, json.loads(download(self.opener, urls[0], 30_000_000, 25)), self.clock())
         values = []

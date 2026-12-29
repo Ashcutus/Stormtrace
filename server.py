@@ -141,10 +141,10 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.is_json(): return self.send_json(415, {})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if size < 0 or size > 2_000_000: return self.send_json(413, {})
+                if size < 0 or size > 12_000_000: return self.send_json(413, {})
                 value = json.loads(self.rfile.read(size))
             except ValueError: return self.send_json(400, {})
-            return self.send_json(200, WATCH) if isinstance(value, dict) and value.get("action") in ("hold", "release") else self.send_json(400, {})
+            return self.send_json(200, WATCH) if isinstance(value, dict) and value.get("action") in ("hold", "release", "inherit") else self.send_json(400, {})
         if self.path != "/api/diagnostics": return self.send_json(404, {})
         if not DIAGNOSTICS_ENABLED or self.headers.get("Origin", "http://" + self.headers.get("Host", "")) != "http://" + self.headers.get("Host", ""): return self.send_json(403, {})
         try:

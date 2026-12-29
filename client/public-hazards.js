@@ -130,7 +130,7 @@
           const rank=r=>r.domainPayload.status!=='Actual'||r.domainPayload.msgType==='Cancel'||r.validTo!=null&&r.validTo<=ctrl.now()?10:({'Tsunami Warning':0,'Tsunami Advisory':1,'Tsunami Watch':2,'Tsunami Threat':3}[r.domainPayload.badge]??4);
           return rank(a)-rank(b)||(b.updatedAt||0)-(a.updatedAt||0);
         });
-        if(!collection.isHistory?.())collection.summary?.(records.length,s.records.length);
+        if(!collection.isHistory?.())collection.summary?.(records.length,s.records.length,s);
         if (!demo) UI.keyed(list,records.slice(0,collection.limit()),(parent,r)=>card(parent,r,key),r=>bulletinState(r,ctrl.now()));
         if(marker&&key==='cyclones'&&!s.loading) {
           markerHealth?.(s.health,s.cached);

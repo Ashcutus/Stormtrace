@@ -5,6 +5,7 @@ import C from '../core/index.js';
 import '../client/presentation.js';
 import '../client/warnings.js';
 import '../client/public-hazards.js';
+import '../client/base-map.js';
 import '../client/warning-map.js';
 
 const now = Date.now();
@@ -40,11 +41,13 @@ test('warning list entries carry official colours, highlight their map area and 
   t.after(() => Object.assign(globalThis, old));
   globalThis.document = { hidden: false, getElementById: get, createElement: (tag) => new Element(tag), addEventListener() {} };
   globalThis.fetch = async function () { return { ok: true, json: async () => ({ configured: true, records, observations: [], health: { ...C.health(300000), available: true, lastSuccessfulFetch: now } }) }; };
+  const tiles = { events: {}, redraws: 0, on(name, run) { this.events[name] = run; return this; }, addTo() { return this; }, redraw() { this.redraws += 1; } }, page = {};
+  globalThis.addEventListener = (name, run) => { page[name] = run; }; t.after(() => { delete globalThis.addEventListener; });
   const fitted = [];
   const map = { setView() { return map; }, attributionControl: { setPrefix() {}, addAttribution() {} }, fitBounds(bounds) { fitted.push(bounds); }, invalidateSize() {}, closePopup() {}, on(name, fn) { (map.events ||= {})[name] = fn; return map; } };
   globalThis.L = {
     map: () => map,
-    tileLayer: () => ({ addTo() { return this; } }),
+    tileLayer: () => tiles,
     layerGroup: () => ({ addTo() { return this; }, addLayer() {}, clearLayers() { areas.length = 0; } }),
     geoJSON(geometry, { style }) {
       const label = new Element(); label.rect = { left: 0, right: 120, top: 0, bottom: 24 };
@@ -58,6 +61,8 @@ test('warning list entries carry official colours, highlight their map area and 
   globalThis.StormtraceWarningMap.mount();
   get('warningMapButton').fire('click');
   for (let i = 0; i < 100 && areas.length < 2; i++) await new Promise((resolve) => setImmediate(resolve));
+  // Opened without a connection: the map under the areas comes once there is one.
+  tiles.events.tileerror(); page.online(); assert.equal(tiles.redraws, 1); tiles.events.tileload(); page.online(); assert.equal(tiles.redraws, 1);
 
   const buttons = get('warningMapList').children;
   assert.deepEqual(buttons.map((b) => b.style['--warning-colour']), ['#FFE923', '#CC0033']);
@@ -235,7 +240,7 @@ test('international map uses a shared canvas for many areas and creates details 
     fitBounds(bounds) { fit.push(bounds); }, invalidateSize() {}, closePopup() {}, on() { return this; } };
   globalThis.L = {
     map: () => map,
-    tileLayer: () => ({ addTo() {} }),
+    tileLayer: () => ({ on() { return this; }, addTo() {} }),
     layerGroup: () => ({ addTo() { return this; }, addLayer() {}, clearLayers() { areas.length = 0; } }),
     canvas: () => canvas,
     geoJSON(geometry, options) {
@@ -269,4 +274,11 @@ test('international map uses a shared canvas for many areas and creates details 
   globalThis.StormtraceWarningMap.mount({ demo: true });
   get('warningMapButton').fire('click');
   assert.deepEqual(urls, ['/api/hazards?source=nws-warnings']);
+});
+
+test('a list that was never retrieved does not claim to have no records', (t) => {
+  const old = globalThis.document; globalThis.document = { createElement: (tag) => new Element(tag), addEventListener() {} }; t.after(() => { globalThis.document = old; });
+  const dialog = new Element(), header = new Element(), list = globalThis.StormtraceUI.collection(Object.assign(dialog, { querySelector: (selector) => selector === 'header' ? header : null }), new Element(), new Element(), new Element('button'));
+  const said = () => header.children.find((node) => node.className === 'collection-summary').textContent, never = { health: { lastSuccessfulFetch: null } }, once = { health: { lastSuccessfulFetch: now } };
+  list.summary(0, 0, never); assert.equal(said(), ''); list.summary(0, 0, once); assert.equal(said(), 'No records in this view.'); list.summary(2, 3, once); assert.match(said(), /^2 shown of 2 matching \(3 total\)/);
 });

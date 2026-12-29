@@ -401,3 +401,28 @@ test('one unreadable entry is counted and does not hide the other warnings', () 
   const atom = fixture('meteoalarm-france.atom'), broken = atom.replace(/<cap:sent>[^<]*<\/cap:sent>/, '<cap:sent>soon</cap:sent>');
   assert.notEqual(broken, atom); assert.equal(normalize('meteoalarm-france', broken).components[0].unreadable, 1);
 });
+
+test('European warnings whose outlines are still being downloaded are asked for again soon, but not for ever', () => {
+  const result = python(`
+import json,os,sys,tempfile,time
+from pathlib import Path
+v=json.load(sys.stdin)
+with tempfile.TemporaryDirectory() as folder:
+    os.environ['XDG_DATA_HOME']=folder
+    import providers.public_hazards as H
+    class Response:
+        headers={}
+        def __init__(self,body): self.body=body
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def read(self,size=-1): part,self.body=self.body[:size],self.body[size:]; return part
+        read1=read
+    def ask(schedule=lambda:None): return H.PublicHazardProvider('meteoalarm-france',lambda request,timeout:Response(v['feed'].encode()),lambda:v['now'],schedule).current()
+    path=H.shape_path(); path.parent.mkdir(parents=True); retry=path.with_suffix('.retry')
+    first=ask(); retry.touch(); running=ask(); os.utime(retry,(time.time()-300,)*2); failed=ask()
+    path.write_text(json.dumps(H.simplify_shapes(v['areas'],v['aliases']))); there=ask()
+    print(json.dumps([first,running,failed,there]))
+`, { now, feed: fixture('meteoalarm-france.atom'), areas: json('meteoalarm-geocodes'), aliases: fixture('meteoalarm-aliases.csv') });
+  assert.deepEqual(result.map((r) => r.partial ?? false), [true, true, false, false]); for (const r of result) validateHazards('meteoalarm-france', r);
+  assert.ok(result[0].records.every((r) => !r.geometry)); assert.ok(result[3].records.some((r) => r.geometry)); assert.equal(result[0].components[1].retryAt, now + 60000);
+});

@@ -100,9 +100,11 @@ async function handleRequest(request, response, warningsProvider, radarProvider,
   if (url.pathname === "/api/watch") {
     if (!["GET", "HEAD", "POST"].includes(request.method)) return json(response, 405, {});
     if (request.method !== "POST") return json(response, 200, watcher.snapshot());
-    const { status, value } = await readOwnJson(request, 2_000_000);
+    // A day of lightning can come along when an update replaces the service.
+    const { status, value } = await readOwnJson(request, 12_000_000);
     if (status) return json(response, status, {});
-    if (!["hold", "release"].includes(value?.action)) return json(response, 400, {});
+    if (!["hold", "release", "inherit"].includes(value?.action)) return json(response, 400, {});
+    if (value.action === "inherit") return json(response, 200, watcher.inherit(value.state));
     if (value.action === "release") return json(response, 200, watcher.release(value));
     await watcher.settle();
     return json(response, 200, watcher.hold(value));

@@ -244,7 +244,8 @@
     historyButton.addEventListener('click',()=>{list.hidden=true;archive.hidden=false;if(notes)notes.hidden=false;current.setAttribute('aria-pressed','false');historyButton.setAttribute('aria-pressed','true');archive.tabIndex=0;archive.focus?.();});
     search.addEventListener('input',()=>{limit=100;change();});more.addEventListener('click',()=>{limit+=100;change();});
     dialog.addEventListener('close',()=>{reset();archive.renderArchive=null;});
-    return {filter:()=>search.value.trim().toLowerCase(),limit:()=>limit,reset,isHistory:()=>!archive.hidden,summary(count,total){summary.textContent=total===0?'No records in this view.':`${Math.min(count,limit)} shown of ${count}${count!==total?` matching (${total} total)`:''}.${count===0?' Clear the filter to see all records.':''}`;more.hidden=count<=limit;}};
+    return {filter:()=>search.value.trim().toLowerCase(),limit:()=>limit,reset,isHistory:()=>!archive.hidden,// Before the first answer nobody knows whether there are any; the status line says why.
+      summary(count,total,state=null){summary.textContent=state&&state.health?.lastSuccessfulFetch==null&&total===0?'':total===0?'No records in this view.':`${Math.min(count,limit)} shown of ${count}${count!==total?` matching (${total} total)`:''}.${count===0?' Clear the filter to see all records.':''}`;more.hidden=count<=limit;}};
   }
   function archiveView(archive,rows,build,collection) {
     archive.replaceChildren(); text(archive,'h3','Saved on this device');

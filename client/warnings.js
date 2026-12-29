@@ -267,7 +267,7 @@
       refresh.disabled = demo || state.loading;
       status.textContent = demo ? "Live warnings are disabled in demo mode." : UI.healthMessage(state, active.now(), "warnings", all.length);
       if (!demo) UI.sourceStatus("warningsButton", state);
-      collection.summary?.(filtered.length, all.length);
+      collection.summary?.(filtered.length, all.length, state);
       UI.keyed(list, filtered.slice(0, collection.limit()), (parent, r) => {
         const p = r.domainPayload;
         const card = text(parent, "article", "", "warning-card world-warning-card");
@@ -344,7 +344,7 @@
         $("warningStorageStatus").textContent='Public summaries are not saved on this device. They do not include warning areas or per-warning issue and expiry times. A summary disappearing does not mean the warning was cancelled.';
         UI.sourceStatus('warningsButton',s);
         const records=s.records.filter(r=>UI.matches(r,collection.filter())).sort((a,b)=>levelRank[a.domainPayload.badge]-levelRank[b.domainPayload.badge]);
-        collection.summary?.(records.length,s.records.length);
+        collection.summary?.(records.length,s.records.length,s);
         UI.keyed(list,records.slice(0,collection.limit()),(parent,r)=>{
           const p=r.domainPayload,card=text(parent,'article','','warning-card');card.dataset.level=p.badge;
           text(card,'span',weatherName(p.badge),'warning-badge');text(card,'h3',p.title);
@@ -355,7 +355,7 @@
         return;
       }
       const all = visibleWarnings(state.records, controller.now()), records = all.filter(r=>UI.matches(r,collection.filter()));
-      if (!collection.isHistory?.()) collection.summary?.(records.length,all.length);
+      if (!collection.isHistory?.()) collection.summary?.(records.length,all.length,state);
       UI.sourceStatus("warningsButton",state);
       status.textContent = UI.healthMessage(state,controller.now(),"issued warnings",all.length);
       if (state.storageError) document.getElementById('warningStatus').textContent += ' Saved history is unavailable.';

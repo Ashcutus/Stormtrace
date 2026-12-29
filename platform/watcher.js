@@ -83,6 +83,17 @@ export class Watcher {
       ...(this.batch && value?.taken !== this.batch.id ? { lightning: { id: this.batch.id, cells: C.packCells(this.batch.cells) } } : {}),
     };
   }
+  /**
+   * After an update: what the service of the version before saw and announced, for the window that is about to open. Place
+   * and settings come from that window. A service that is already in use keeps what it has.
+   */
+  inherit(value) {
+    if (this.mode !== "off" || this.batch) return this.snapshot();
+    this.remember(value);
+    const cells = C.unpackCells(value?.lightning?.cells);
+    if (cells.length) this.batch = { id: `${this.now()}-${this.batches += 1}`, cells };
+    return this.snapshot();
+  }
   /** The window closes. The service goes on alone when that was asked for. */
   release(value) {
     // A window that was silent for too long and then closes may have moved to another place since.

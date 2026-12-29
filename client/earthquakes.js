@@ -58,7 +58,7 @@
       const minimum=$('earthquakeMagnitude').value === 'all' ? null : Number($('earthquakeMagnitude').value);
       const all=visibleEarthquakes(s.records,{now:controller.now(),hours:Number($('earthquakeWindow').value),minimum});
       const records=all.filter(r=>UI.matches(r,collection.filter()));
-      if (!collection.isHistory?.()) collection.summary?.(records.length,all.length);
+      if (!collection.isHistory?.()) collection.summary?.(records.length,all.length,s);
       $('earthquakeRefresh').disabled=s.loading||demo;$('earthquakeHistory').disabled=demo;
       $('earthquakeStatus').textContent=demo?'Live earthquakes are disabled in demo mode.':UI.healthMessage(s,controller.now(),'earthquakes match these filters',records.length);
       UI.sourceStatus('earthquakesButton',s);

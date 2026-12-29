@@ -61,7 +61,7 @@
       if (s.storageError && !demo) $('floodStatus').textContent += ' Saved history is unavailable.';
       $('floodStorageStatus').textContent = s.storageError ? 'Saved history is unavailable on this device.' : 'This device keeps versions seen while this view was open, for up to 90 days. A warning is only shown as withdrawn when the source says so.';
       const selected=records.filter(r=>UI.matches(r,collection.filter()));
-      if (!collection.isHistory?.()) collection.summary?.(selected.length,records.length);
+      if (!collection.isHistory?.()) collection.summary?.(selected.length,records.length,s);
       if (!demo) UI.keyed(list,selected.slice(0,collection.limit()),card);
       UI.sourceStatus('floodsButton',s);
     }

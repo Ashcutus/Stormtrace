@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import C from "../core/index.js";
 import "../client/watch.js";
@@ -231,7 +232,7 @@ test("both servers answer the watch from their own window only, and the bar gets
   const { watcher } = rig(), server = createStormtraceServer({ watcher }); await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); context.after(() => { watcher.stop(); return new Promise((resolve) => server.close(resolve)); });
   const port = server.address().port, headers = { "Content-Type": "application/json" }, post = (path, body, extra = {}) => request(port, path, { method: "POST", body, headers: { ...headers, ...extra } });
   assert.equal((await post("/api/watch", { action: "hold", ...settings() }, { Origin: "https://evil.example" })).status, 403); assert.equal((await request(port, "/api/watch", { method: "POST", body: "{}", headers: { "Content-Type": "text/plain" } })).status, 415);
-  assert.equal((await post("/api/watch", { action: "other" })).status, 400); assert.equal((await post("/api/watch", "null")).status, 400); assert.equal((await post("/api/watch", "x".repeat(2_000_001))).status, 413);
+  assert.equal((await post("/api/watch", { action: "other" })).status, 400); assert.equal((await post("/api/watch", "null")).status, 400); assert.equal((await post("/api/watch", "x".repeat(12_000_001))).status, 413);
   assert.deepEqual((await request(port, "/api/watch")).data, { supported: true, mode: "off" });
   const lines = [{ id: "lightning", title: "No lightning nearby", detail: "None", urgent: false }];
   assert.equal((await post("/api/bar-status", { alert: null, glance: { lines, until: Date.now() + MINUTE } })).status, 200); assert.equal((await post("/api/watch", { action: "hold", ...settings() })).data.mode, "window");
@@ -248,6 +249,7 @@ def post(path,body,headers=J):
  except urllib.error.HTTPError as e:return e.code,None
 assert post('/api/watch',{'action':'hold'},{**J,'Origin':'https://evil.example'})[0]==403
 assert post('/api/watch',{'action':'hold'})==(200,{'supported':False,'mode':'window'})
+assert post('/api/watch',{'action':'inherit','state':{}})==(200,{'supported':False,'mode':'window'})
 assert post('/api/watch',{'action':'other'})[0]==400 and post('/api/watch',{'action':'hold'},{'Content-Type':'application/json-example'})[0]==415
 lines=[{'id':'lightning','title':'No lightning nearby','detail':'None','urgent':False}];until=int(time.time()*1000)+60000
 assert post('/api/bar-status',{'alert':None,'glance':{'lines':lines,'until':until}})[0]==200
@@ -482,4 +484,20 @@ test("lightning from before the watch began is on the card as well", async () =>
   const london = { lat: 51.5, lon: -0.1 }, { watcher, providers } = rig(), frame = Math.floor((start - 25 * MINUTE) / (5 * MINUTE)) * 5 * MINUTE;
   providers[2].next.push({ complete: true, records: [{ id: `cell:meteosat:${frame}:259:1`, satellite: "meteosat", time: frame, latest: frame + 5 * MINUTE, lat: 51.9, lon: 0.3, flashes: 4, provenance: { observedAt: frame, transformations: [] } }] });
   watcher.release(settings({ place: london })); await settle(); assert.match(watcher.glance().find((line) => line.id === "lightning").title, /^Lightning about \d+ miles away|^Lightning \d+ miles away/i);
+});
+
+test("an update that replaces the service loses neither what it saw nor what it announced", async (context) => {
+  const old = rig({ hazards: { quakes: [] } }), next = rig(), ports = [];
+  for (const { watcher } of [old, next]) { const server = createStormtraceServer({ watcher }); await new Promise((done) => server.listen(0, "127.0.0.1", done)); ports.push(server.address().port); context.after(() => { watcher.stop(); return new Promise((done) => server.close(done)); }); }
+  old.providers[0].next.push({ records: [flash(start - 40000), flash(start - 30000, 41)] }); old.watcher.release(settings({ notified: ["earthquake:us1"], hazardAlerts: { quakes: true } })); await settle();
+  assert.equal(old.shown.length, 1); const seen = old.watcher.coverage.toJSON(), flashes = [...old.watcher.keeper.cells.values()].length; assert.ok(flashes > 0);
+  // The launcher's own steps: it takes the state from the old service and gives it to the new one.
+  const script = fileURLToPath(new URL("../start-app.sh", import.meta.url)), routine = execFileSync("sed", ["-n", "/^watch_request() {/,/^}/p", script], { encoding: "utf8" }), text = readFileSync(script, "utf8");
+  const take = /WATCHED=\$\(watch_request '(.*?)'\)/.exec(text)[0], give = /if \[\[ \$WATCHED == "\{"\* \]\]; then\n.*\n\s*fi/.exec(text)[0];
+  await promisify(execFile)("bash", ["-euc", `${routine}\nAPP_URL=http://127.0.0.1:${ports[0]}\n${take} || WATCHED=""\nAPP_URL=http://127.0.0.1:${ports[1]}\n${give}`]);
+  assert.equal(old.watcher.mode, "window"); assert.equal(next.watcher.mode, "off", "it waits for its window");
+  const reply = next.watcher.hold(settings()); assert.equal(C.unpackCells(reply.lightning.cells).length, flashes); assert.deepEqual(reply.notified, ["earthquake:us1"]); assert.equal(reply.lastAlertAt, start); assert.deepEqual(reply.coverage, seen); assert.equal(reply.alerted.files.length, 1);
+  // One in use keeps its own, and a version without this service has nothing to give.
+  next.watcher.inherit({ notified: ["earthquake:other"] }); assert.ok(!next.watcher.announced.notified.includes("earthquake:other")); const fresh = rig().watcher; for (const odd of [undefined, null, "x", { lightning: { cells: "x" } }]) assert.equal(fresh.inherit(odd).mode, "off"); assert.equal(fresh.batch, null);
+  await promisify(execFile)("bash", ["-euc", `${routine}\nAPP_URL=http://127.0.0.1:1\n${take} || WATCHED=""\n[[ -z $WATCHED ]]\n${give}`]);
 });

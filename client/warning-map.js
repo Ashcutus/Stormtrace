@@ -53,7 +53,7 @@
     const $=id=>document.getElementById(id),dialog=$('warningMapDialog');if(!dialog)return;
     const panel=dialog.querySelector?.('.dialog-card');
     if(panel) UI.fitPanels([panel]);
-    let map=null,layer=null,timer=null,signature='',updates=[],highlighted=null,pinned=null,pending=null;const levels=new Set(Object.keys(colours));const features=new Map();
+    let map=null,base=null,layer=null,timer=null,signature='',updates=[],highlighted=null,pinned=null,pending=null;const levels=new Set(Object.keys(colours));const features=new Map();
     const W=globalThis.StormtraceWarnings;
     let region=C.WARNING_REGIONS[0], canvas=null, worldPopupLayer=null, worldHealth=null, mapRecords=new Map();
     const hiddenLevels=new Set(),select=$('warningMapRegion');
@@ -334,8 +334,18 @@
         UI.sizePopups(globalThis.L);
         map=globalThis.L.map('warningAreaMap',{zoomControl:true,attributionControl:true}).setView([55,-4],5);map.attributionControl.setPrefix(false);
         // Match the main map's English-labelled basemap; fall back to raster tiles without WebGL.
-        try { if(!UI.vectorMapAvailable())throw new Error('vector map unavailable'); globalThis.L.maplibreGL({style:'/client/map-style.json',attributionControl:false}).addTo(map);map.attributionControl.addAttribution('<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · © OpenMapTiles · © OpenStreetMap contributors'); }
-        catch { globalThis.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap contributors'}).addTo(map); }
+        try {
+          if(!UI.vectorMapAvailable())throw new Error('vector map unavailable');
+          const style='/client/map-style.json',gl=globalThis.L.maplibreGL({style,attributionControl:false}).addTo(map).getMaplibreMap?.();
+          map.attributionControl.addAttribution('<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · © OpenMapTiles · © OpenStreetMap contributors');
+          base=globalThis.StormtraceBaseMap.keepLoaded({again:()=>gl.setStyle(style,{diff:false})});
+          gl?.on?.('sourcedata',event=>{if(event.sourceId==='openmaptiles'&&event.tile)base.loaded();});
+          gl?.on?.('error',event=>{const {message=event?.message,status}=event?.error||{};if(!/webgl|context/i.test(String(message||''))&&!(status>=400&&status<500))base.failed();});
+        } catch {
+          const tiles=globalThis.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap contributors'});
+          base=globalThis.StormtraceBaseMap.keepLoaded({again:()=>tiles.redraw()});
+          tiles.on('tileload',()=>base.loaded()).on('tileerror',()=>base.failed()).addTo(map);
+        }
         layer=globalThis.L.layerGroup().addTo(map);
         map.on('zoomend',declutter).on('moveend',declutter).on('popupclose',({popup})=>{
           if(popup!==worldPopupLayer)return;
@@ -345,6 +355,7 @@
       }
       map.invalidateSize();render();poll();schedule();
     }
+    globalThis.addEventListener?.('online',()=>base?.refresh());
     $('warningMapButton').addEventListener('click',()=>open());
     $('warningMapRefresh').addEventListener('click',()=>poll(true));
     for(const chip of dialog.querySelectorAll('.severity-chip'))chip.addEventListener('click',()=>{const level=chip.dataset.level;if(levels.has(level))levels.delete(level);else levels.add(level);render();});
